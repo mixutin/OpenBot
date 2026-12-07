@@ -94,6 +94,8 @@ export interface ExternalRequest {
   prompt: string;
   /** Formatting hint for the reply, e.g. "Discord markdown". */
   formatting: string;
+  /** Model for this conversation (e.g. a connector's model choice). Default: the agent's model. */
+  model?: string;
   signal?: AbortSignal;
   /** Called with text deltas while the agent writes, if the caller wants to stream. */
   onDelta?: (delta: string) => void;

@@ -81,9 +81,26 @@ export interface AgentConnector {
   configured: boolean;
   status: "stopped" | "connecting" | "connected" | "error";
   detail?: string;
-  /** Non-secret settings, e.g. allowed channels. */
-  config: Record<string, unknown>;
+  /** Non-secret settings, e.g. who may talk to the bot. */
+  config: ConnectorConfig;
   createdAt: string;
+}
+
+/** Non-secret connector settings. */
+export interface ConnectorConfig {
+  /**
+   * Only these platform user IDs (e.g. Discord user IDs) may talk to the bot.
+   * Messages from anyone else are ignored. Empty or missing: everyone in the
+   * allowed channels may talk to it.
+   */
+  allowedUserIds?: string[];
+  /** Only answer in these channel/chat IDs. Empty or missing: any channel the bot can see. */
+  allowedChannelIds?: string[];
+  /** Claude model the agent uses for conversations from this bot. Missing: the agent's own model. */
+  model?: string;
+  /** Answer only when mentioned in group channels (DMs are always answered). Default true. */
+  requireMention?: boolean;
+  [key: string]: unknown;
 }
 
 export interface AgentConnectorInput {
@@ -91,7 +108,7 @@ export interface AgentConnectorInput {
   enabled?: boolean;
   /** discord/telegram: { token }, slack: { botToken, appToken }. Write-only. */
   secrets?: Record<string, string>;
-  config?: Record<string, unknown>;
+  config?: ConnectorConfig;
 }
 
 export interface SudoStatus {
@@ -340,6 +357,87 @@ export interface SettingsInput {
     authToken?: string;
     apiKey?: string;
   };
+}
+
+/* ---- Request and response bodies (see "Request and response shapes" in docs/architecture.md) ---- */
+
+/** Response of endpoints that only confirm success (logout, delete, leave, ...). */
+export interface OkResponse {
+  ok: true;
+}
+
+/** POST /api/auth/login. Responds with the signed-in User and sets the session cookie. */
+export interface LoginInput {
+  email: string;
+  password: string;
+}
+
+/** POST /api/setup (enterprise first run). Responds with the owner User and signs them in. */
+export interface SetupInput {
+  workspaceName: string;
+  name: string;
+  email: string;
+  /** At least 8 characters. */
+  password: string;
+}
+
+/** POST /api/invites. Only the owner can invite admins. Responds with an Invite including `url`. */
+export interface InviteInput {
+  /** Optional: lock the invite to this email. */
+  email?: string;
+  role?: "member" | "admin";
+}
+
+/** GET /api/invites/token/:token: what the invite page shows. */
+export interface InvitePreview {
+  workspaceName: string;
+  email: string | null;
+  role: Role;
+  expiresAt: string;
+}
+
+/** POST /api/invites/token/:token/accept. Responds with the new User and signs them in. */
+export interface InviteAcceptInput {
+  name: string;
+  /** Required unless the invite is locked to an email. */
+  email?: string;
+  password: string;
+  handle?: string;
+}
+
+/** PATCH /api/users/me. Responds with the updated User. */
+export interface ProfileInput {
+  name?: string;
+  handle?: string;
+  title?: string;
+  /** E.164, or "" to remove. */
+  phone?: string;
+  avatarColor?: string;
+  /** Required with newPassword in enterprise mode. */
+  currentPassword?: string;
+  newPassword?: string;
+}
+
+/** PATCH /api/users/:id (admins; only the owner changes roles). Responds with the updated User. */
+export interface UserAdminInput {
+  role?: "admin" | "member";
+  disabled?: boolean;
+  title?: string;
+}
+
+/** PATCH /api/channels/:id. Responds with the updated Channel. */
+export interface ChannelPatch {
+  name?: string;
+  topic?: string;
+  isPrivate?: boolean;
+  archived?: boolean;
+}
+
+/** POST /api/channels/:id/messages. Responds (201) with the stored Message. */
+export interface MessageInput {
+  text: string;
+  /** Reply in the thread of this top-level message. */
+  threadRootId?: string | null;
 }
 
 export interface ApiErrorBody {
