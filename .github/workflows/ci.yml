@@ -28,8 +28,8 @@ jobs:
       - run: npm run build
       - name: CLI smoke test
         run: |
-          node dist/cli/index.js --version
-          node dist/cli/index.js --help
-          node dist/cli/index.js doctor
+          node apps/server/dist/cli/index.js --version
+          node apps/server/dist/cli/index.js --help
+          node apps/server/dist/cli/index.js doctor
         env:
           OPENBOT_DATA_DIR: ${{ runner.temp }}/openbot-data
