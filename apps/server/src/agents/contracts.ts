@@ -27,6 +27,13 @@ export interface ClaudeLaunch {
    * runtimes it spawns the resolved Claude Code executable on the host.
    */
   spawn: (options: SpawnOptions) => SpawnedProcess;
+  /**
+   * Pass as Options.pathToClaudeCodeExecutable. Without it the SDK insists on
+   * finding its own bundled binary before calling spawn, which may not exist
+   * (e.g. the server image ships none). "claude" for Docker, the resolved
+   * host path for local runtimes.
+   */
+  executable?: string;
   /** Working directory for Claude Code, as seen by the process (container path for Docker). */
   cwd: string;
   /**

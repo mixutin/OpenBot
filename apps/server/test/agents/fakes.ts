@@ -154,11 +154,7 @@ export async function startAgentServer(opts: { mode?: "individual" | "enterprise
   s.events = [];
   const hub = s.context.hub;
   const record = (ev: ServerEvent) => s.events.push(ev);
-  const toChannel = hub.toChannel.bind(hub);
-  hub.toChannel = (channelId, event, o) => {
-    record(event);
-    toChannel(channelId, event, o);
-  };
+  // toChannel and broadcast go through toUsers.
   const toUsers = hub.toUsers.bind(hub);
   hub.toUsers = (ids, event) => {
     record(event);
