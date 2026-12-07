@@ -1,10 +1,13 @@
 /**
- * Shared types between the bot core and the chat-platform adapters.
+ * Shared types between the connector core and the chat-platform adapters.
  *
  * An adapter turns platform events into `IncomingMessage`s and hands them to
- * the core. The core decides whether to answer, asks Claude Code, and sends the
- * answer back through the message's `ResponseHandle`.
+ * the bridge. The bridge decides whether to answer (access.ts), asks the agent
+ * through the runner, and sends the answer back through the message's
+ * `ResponseHandle`.
  */
+import type { ConnectorPlatform } from "@openbot/shared";
+import type { Logger } from "../lib/logger.js";
 
 /** A person (or bot) in a chat. */
 export interface ChatUser {
@@ -16,16 +19,16 @@ export interface ChatUser {
   isBot?: boolean;
 }
 
-/** A message shown to the model as context (quoted reply, recent history). */
+/** A message shown to the agent as context (quoted reply, recent history). */
 export interface ContextMessage {
   author: ChatUser;
   text: string;
   timestamp?: Date;
-  /** True when this message was written by OpenBot itself. */
+  /** True when this message was written by this bot. */
   fromBot?: boolean;
 }
 
-/** A file attached to a message. The model sees its name and link only. */
+/** A file attached to a message. The agent sees its name only. */
 export interface Attachment {
   name: string;
   url?: string;
@@ -36,29 +39,26 @@ export interface Attachment {
 /** What an adapter can do to answer one incoming message. */
 export interface ResponseHandle {
   /**
-   * Send one chunk of the answer. The core has already split the answer to
-   * fit `Adapter.maxMessageLength`. The adapter should reply in the same
-   * thread/topic as the incoming message (and quote it where that is the
-   * platform's convention for the first chunk).
+   * Send one chunk of the answer (Markdown as the agent wrote it; the adapter
+   * converts it to the platform's format). The bridge has already split the
+   * answer to fit `Adapter.maxMessageLength`. The adapter replies in the same
+   * thread/topic as the incoming message.
    */
   send(text: string): Promise<void>;
-  /**
-   * Show a "typing…" indicator. The core calls this repeatedly (every few
-   * seconds) while Claude is working. Optional.
-   */
+  /** Show a "typing…" indicator. Called repeatedly while the agent works. */
   typing?(): Promise<void>;
+  /** Called once when the work is over (e.g. to remove a "working" reaction). */
+  done?(): Promise<void>;
   /**
    * Fetch up to `limit` messages that came right before this one in the same
-   * channel or thread, oldest first. Optional: some platforms (Telegram) do not
-   * let bots read history.
+   * channel or thread, oldest first. Optional: Telegram bots cannot read history.
    */
   fetchHistory?(limit: number): Promise<ContextMessage[]>;
 }
 
 /** One message received from a chat platform. */
 export interface IncomingMessage {
-  /** Adapter name, e.g. "discord". */
-  platform: string;
+  platform: ConnectorPlatform;
   /** Platform-native message id. */
   id: string;
   /** Server / guild / workspace id, when the platform has one. */
@@ -68,10 +68,7 @@ export interface IncomingMessage {
   /** Thread / topic id, when the message is inside a thread. */
   threadId?: string;
   author: ChatUser;
-  /**
-   * The message text with the bot's own @-mention removed and whitespace
-   * trimmed. May be empty (e.g. someone replied to a post with just "@bot").
-   */
+  /** The message text with the bot's own @-mention removed and whitespace trimmed. May be empty. */
   text: string;
   /** True for one-to-one direct messages. */
   isDirect: boolean;
@@ -79,7 +76,9 @@ export interface IncomingMessage {
   mentionsBot: boolean;
   /** True when the message is a reply to one of the bot's own messages. */
   repliesToBot: boolean;
-  /** The message this one replies to, if any ("@bot is this true?"). */
+  /** True when the adapter knows the message is in a thread the bot takes part in. */
+  inBotThread?: boolean;
+  /** The message this one replies to, if any. */
   replyTo?: ContextMessage;
   attachments?: Attachment[];
   timestamp?: Date;
@@ -88,44 +87,41 @@ export interface IncomingMessage {
 
 export type MessageHandler = (message: IncomingMessage) => Promise<void>;
 
-/** A chat-platform integration. */
+/** Connection state an adapter reports after it started (reconnects, fatal errors). */
+export type AdapterStatus = "connecting" | "connected" | "error";
+
+export interface AdapterOptions {
+  /** Decrypted secrets: discord/telegram { token }, slack { botToken, appToken }. */
+  secrets: Record<string, string>;
+  /** Name the bot uses for itself in context (the agent's name). */
+  botName: string;
+  log: Logger;
+  /** Report connection changes after start() resolved. */
+  onStatus(status: AdapterStatus, detail?: string): void;
+}
+
+/** A chat-platform integration for one bot. */
 export interface Adapter {
-  /** Short lowercase name, e.g. "discord". Used in config, logs and ids. */
-  readonly platform: string;
+  readonly platform: ConnectorPlatform;
   /** Longest message the platform accepts, in characters. */
   readonly maxMessageLength: number;
-  /**
-   * How the model should format answers for this platform, e.g.
-   * "Discord markdown" or "plain text, no markdown". Goes into the prompt.
-   */
+  /** How the agent should format answers for this platform. */
   readonly formatting: string;
-  /** Connect and start delivering messages to `handler`. */
+  /**
+   * Connect and start delivering messages to `handler`. Resolves once
+   * connected; rejects with a `ConnectorError` whose message is a
+   * human-readable explanation (shown to the agent's owner).
+   */
   start(handler: MessageHandler): Promise<void>;
   /** Disconnect. Must be safe to call more than once. */
   stop(): Promise<void>;
+  /** Display name of the bot account once connected (e.g. "Helper#1234"), for the status line. */
+  readonly accountName?: string;
 }
 
-/** Answer from the AI backend. */
-export interface BrainAnswer {
-  text: string;
-  /** Backend session id to resume the conversation next time. */
-  sessionId?: string;
-  /** Estimated cost of this answer in USD, when known. */
-  costUsd?: number;
-}
+export type AdapterFactory = (platform: ConnectorPlatform, options: AdapterOptions) => Promise<Adapter>;
 
-export interface BrainRequest {
-  /** The user turn to send. */
-  prompt: string;
-  /** System prompt for a new session (ignored by backends when resuming, if they keep their own). */
-  systemPrompt: string;
-  /** Session to resume, if the conversation already has one. */
-  resumeSessionId?: string;
-  /** Aborts the request. */
-  signal?: AbortSignal;
-}
-
-/** The AI backend. `ClaudeCodeBrain` is the real one; tests use a fake. */
-export interface Brain {
-  ask(request: BrainRequest): Promise<BrainAnswer>;
+/** An error whose message is safe and useful to show to the connector's owner. */
+export class ConnectorError extends Error {
+  override name = "ConnectorError";
 }
