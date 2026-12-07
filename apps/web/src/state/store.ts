@@ -2,10 +2,12 @@ import { useSyncExternalStore } from "react";
 import type {
   Agent,
   AgentActivity,
+  AgentConnector,
   Approval,
   Bootstrap,
   Channel,
   Message,
+  PhoneCall,
   RuntimeInfo,
   User,
 } from "@openbot/shared";
@@ -32,6 +34,8 @@ export type Dialog =
   | { kind: "profile" }
   | { kind: "switcher" }
   | { kind: "mcp"; agentId: string; mcpId?: string }
+  | { kind: "connector"; agentId: string; connectorId?: string }
+  | { kind: "call"; agentId: string }
   | { kind: "addMembers"; channelId: string }
   | { kind: "editChannel"; channelId: string }
   | { kind: "confirm"; title: string; body: string; confirmLabel: string; danger?: boolean; onConfirm: () => Promise<void> | void };
@@ -59,6 +63,10 @@ export interface State {
   typing: Record<string, Record<string, number>>;
   approvals: Record<string, Approval>;
   runtimes: Record<string, RuntimeInfo>;
+  /** Outside chat app bots, by connector id (only loaded for agents you manage). */
+  connectors: Record<string, AgentConnector>;
+  /** Phone calls you can see, by call id. */
+  calls: Record<string, PhoneCall>;
   connection: Connection;
   path: string;
   panel: Panel | null;
@@ -83,6 +91,8 @@ const initial: State = {
   typing: {},
   approvals: {},
   runtimes: {},
+  connectors: {},
+  calls: {},
   connection: { state: "connecting" },
   path: typeof location !== "undefined" ? location.pathname : "/",
   panel: null,
@@ -106,7 +116,7 @@ export function setState(update: Partial<State> | ((s: State) => Partial<State>)
   for (const l of listeners) l();
 }
 
-function subscribe(l: () => void): () => void {
+export function subscribe(l: () => void): () => void {
   listeners.add(l);
   return () => listeners.delete(l);
 }

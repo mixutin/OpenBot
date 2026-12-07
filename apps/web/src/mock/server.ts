@@ -8,6 +8,8 @@ import {
   toHandle,
   type Agent,
   type AgentActivity,
+  type AgentConnector,
+  type AgentConnectorInput,
   type AgentInput,
   type Bootstrap,
   type Channel,
@@ -15,6 +17,7 @@ import {
   type McpServerInput,
   type MemberRef,
   type Message,
+  type PhoneCall,
   type ServerEvent,
 } from "@openbot/shared";
 import { ApiError, type SocketLike, type Transport } from "../api/transport";
@@ -229,16 +232,92 @@ function startDemo() {
 
 type Handler = (m: RegExpMatchArray, body: any) => unknown; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+const individual = scenario === "individual";
+const PLATFORM = { discord: "Discord", telegram: "Telegram", slack: "Slack" } as const;
+
+function emitConnector(c: AgentConnector) {
+  emit({ type: "connector.updated", connector: structuredClone(c) });
+}
+
+/** Pretend to (re)start a bot: connecting, then connected (or an error for an obviously bad token). */
+function startConnector(c: AgentConnector, badToken = false) {
+  if (!c.enabled) {
+    c.status = "stopped";
+    c.detail = undefined;
+    emitConnector(c);
+    return;
+  }
+  c.status = "connecting";
+  c.detail = `Connecting to ${PLATFORM[c.platform]}.`;
+  emitConnector(c);
+  setTimeout(() => {
+    if (badToken || !c.configured) {
+      c.status = "error";
+      c.detail = c.configured ? `${PLATFORM[c.platform]} rejected the token. Check it and paste it again.` : "Add a token to connect.";
+    } else {
+      const agent = db.agents.find((a) => a.id === c.agentId);
+      c.status = "connected";
+      c.detail =
+        c.platform === "discord"
+          ? `Connected as ${agent?.name ?? "bot"}#${1000 + Math.floor(Math.random() * 9000)}. Invite it to a server: https://discord.com/oauth2/authorize?client_id=1318273645501829120&scope=bot&permissions=274877975616`
+          : `Connected as @${agent?.handle ?? "bot"}_bot.`;
+    }
+    emitConnector(c);
+  }, 1600);
+}
+
+function connectorConfig(c: AgentConnector, cfg: Record<string, unknown> | undefined) {
+  if (!cfg) return;
+  for (const [k, v] of Object.entries(cfg)) {
+    if (v === null || v === "" || (Array.isArray(v) && v.length === 0)) delete c.config[k];
+    else c.config[k] = v;
+  }
+}
+
+function emitCall(c: PhoneCall) {
+  emit({ type: "call.updated", call: structuredClone(c) });
+}
+
+function phoneView() {
+  const s = db.settings.phone;
+  const configured = s.configured && s.provider === "twilio" && scenario !== "nophone";
+  const base = "https://chat.northwind.dev";
+  return {
+    configured,
+    reason: configured
+      ? null
+      : s.provider === "telnyx"
+        ? "Telnyx isn't supported yet. Choose Twilio."
+        : !s.configured
+          ? "Enter the Twilio Account SID, Auth Token and number."
+          : "Phone calls need a public https:// address the provider can reach. Set OPENBOT_PUBLIC_URL (publicUrl in the config file) to it, e.g. https://chat.example.com behind Caddy, or a tunnel URL in individual mode.",
+    provider: s.provider,
+    number: s.number,
+    publicUrl: scenario === "nophone" ? null : base,
+    webhooks: scenario === "nophone" ? null : { voice: `${base}/api/phone/twilio/voice`, status: `${base}/api/phone/twilio/status` },
+    options: db.phoneOptions,
+    help: {
+      inboundAgentId: "The agent that answers when a member calls the workspace number. Callers whose number isn't on a member's profile hear a short message and the call ends.",
+      language: "Speech language, e.g. fi-FI or en-US. \"multi\" detects the language automatically with Deepgram or ElevenLabs.",
+      voice: "Voice for the text-to-speech provider, e.g. fi-FI-Wavenet-A for Google. Test a few: Finnish voices differ a lot.",
+    },
+  };
+}
+
+function requireIndividual() {
+  if (!individual) throw new ApiError(404, "sudo_unavailable", "Sudo is only available when OpenBot runs on your own computer.");
+}
+
 const routes: [string, RegExp, Handler][] = [
   [
     "GET",
     /^\/api\/bootstrap$/,
     (): Bootstrap => ({
-      mode: scenario === "individual" ? "individual" : "enterprise",
+      mode: individual ? "individual" : "enterprise",
       workspaceName: db.settings.workspaceName,
       setupRequired: scenario === "setup",
       user: signedIn ? db.users[0]! : null,
-      features: { docker: scenario !== "nodocker", phone: db.settings.phone.configured, anthropicKey: db.settings.anthropicKeySet },
+      features: { docker: scenario !== "nodocker", phone: phoneView().configured, anthropicKey: db.settings.anthropicKeySet },
       version: "0.1.0-mock",
     }),
   ],
@@ -425,6 +504,75 @@ const routes: [string, RegExp, Handler][] = [
     if (i >= 0) db.mcpServers.splice(i, 1);
     return { ok: true };
   }],
+  ["GET", /^\/api\/agents\/([^/]+)\/connectors$/, (m) => db.connectors.filter((c) => c.agentId === m[1])],
+  ["POST", /^\/api\/agents\/([^/]+)\/connectors$/, (m, b: AgentConnectorInput) => {
+    const secrets = Object.values(b.secrets ?? {});
+    const c: AgentConnector = {
+      id: db.newId(), agentId: m[1]!, platform: b.platform, enabled: b.enabled ?? true, configured: secrets.length > 0 && secrets.every(Boolean),
+      status: "stopped", config: {}, createdAt: iso(),
+    };
+    connectorConfig(c, b.config);
+    db.connectors.push(c);
+    setTimeout(() => startConnector(c, secrets.some((t) => t.length < 12)), 200);
+    return c;
+  }],
+  ["PATCH", /^\/api\/agents\/([^/]+)\/connectors\/([^/]+)$/, (m, b: Partial<AgentConnectorInput>) => {
+    const c = db.connectors.find((x) => x.id === m[2]);
+    if (!c) throw new ApiError(404, "not_found", "That bot no longer exists.");
+    if (b.enabled !== undefined) c.enabled = b.enabled;
+    const secrets = Object.values(b.secrets ?? {});
+    if (secrets.some((v) => v === "")) c.configured = false;
+    else if (secrets.length) c.configured = true;
+    connectorConfig(c, b.config as Record<string, unknown> | undefined);
+    setTimeout(() => startConnector(c, secrets.some((t) => t && t.length < 12)), 200);
+    return c;
+  }],
+  ["DELETE", /^\/api\/agents\/([^/]+)\/connectors\/([^/]+)$/, (m) => {
+    const i = db.connectors.findIndex((x) => x.id === m[2]);
+    if (i >= 0) db.connectors.splice(i, 1);
+    return { ok: true };
+  }],
+  ["GET", /^\/api\/calls(?:\?.*)?$/, () => [...db.calls].sort((a, b) => b.startedAt.localeCompare(a.startedAt))],
+  ["POST", /^\/api\/agents\/([^/]+)\/call$/, (m, b) => {
+    if (!phoneView().configured) throw new ApiError(409, "phone_not_configured", phoneView().reason ?? "Phone calls aren't set up.");
+    const u = db.users.find((x) => x.id === b.userId);
+    if (!u?.phone) throw new ApiError(400, "no_phone", "That person hasn't added a phone number to their profile.");
+    const c: PhoneCall = {
+      id: db.newId(), agentId: m[1]!, userId: u.id, direction: "outbound", number: u.phone, status: "queued",
+      reason: b.reason, transcript: [], startedAt: iso(), endedAt: null, costUsd: null,
+    };
+    db.calls.push(c);
+    const step = (ms: number, fn: () => void) => setTimeout(() => (fn(), emitCall(c)), ms);
+    step(1500, () => (c.status = "ringing"));
+    step(4500, () => {
+      c.status = "in-progress";
+      c.transcript.push({ speaker: "agent", text: `Hei ${u.name.split(" ")[0]}, täällä tekoälyavustaja. ${b.reason}`, at: iso() });
+    });
+    step(7500, () => c.transcript.push({ speaker: "person", text: "Selvä, kiitos. Hoidetaan se huomenna.", at: iso() }));
+    step(10000, () => {
+      c.status = "completed";
+      c.endedAt = iso();
+      c.costUsd = 0.12;
+    });
+    return c;
+  }],
+  ["GET", /^\/api\/settings\/phone$/, () => phoneView()],
+  ["PATCH", /^\/api\/settings\/phone$/, (_m, b: Record<string, string | number>) => {
+    if (b.language !== undefined && !/^([a-z]{2,3}(-[A-Za-z0-9]{2,8})*|multi)$/.test(String(b.language))) {
+      throw new ApiError(400, "bad_request", "Enter a language code like fi-FI or en-US.");
+    }
+    Object.assign(db.phoneOptions, b);
+    return phoneView();
+  }],
+  ["GET", /^\/api\/me\/sudo$/, () => (requireIndividual(), db.sudo)],
+  ["PUT", /^\/api\/me\/sudo$/, (_m, b) => {
+    requireIndividual();
+    if (!b.password && !db.sudo.set) throw new ApiError(400, "password_required", "Enter your sudo password.");
+    Object.assign(db.sudo, { set: true, policy: b.policy ?? "ask", updatedAt: iso() });
+    return db.sudo;
+  }],
+  ["DELETE", /^\/api\/me\/sudo$/, () => (requireIndividual(), Object.assign(db.sudo, { set: false, policy: "ask", updatedAt: null }), { ok: true })],
+  ["GET", /^\/api\/approvals$/, () => db.approvals.filter((a) => a.status === "pending")],
   ["POST", /^\/api\/approvals\/([^/]+)$/, (m, b) => {
     const a = db.approvals.find((x) => x.id === m[1]);
     if (!a) throw new ApiError(404, "not_found", "That approval request has expired.");

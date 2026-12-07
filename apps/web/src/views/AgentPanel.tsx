@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { MODEL_CHOICES, type AgentActivity, type McpServer, type RuntimeInfo } from "@openbot/shared";
+import { MODEL_CHOICES, type AgentActivity, type AgentConnector, type McpServer, type RuntimeInfo } from "@openbot/shared";
 import { api, errorMessage } from "../api/client";
 import { Avatar } from "../components/Avatar";
 import { Switch } from "../components/Field";
 import { Icon, type IconName } from "../components/Icon";
 import { PanelHeader } from "../components/PanelHeader";
-import { formatTime } from "../lib/format";
-import { openConversationWith, refreshRuntime } from "../state/actions";
+import { accessSummary, PLATFORM_NAME, splitDetail, statusLabel } from "../lib/connectors";
+import { formatDuration, formatTime, formatWhen } from "../lib/format";
+import { openConversationWith, refreshRuntime, removeConnector, setAgentConnectors, upsertCalls, upsertConnector } from "../state/actions";
+import { CALL_STATUS, callLive } from "./CallDialog";
 import { openDialog, openPanel, setState, toast, useStore } from "../state/store";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -33,6 +35,170 @@ const CAPS: { key: "desktop" | "web" | "shell" | "phone"; icon: IconName; label:
 ];
 
 export const mcpChanged = new EventTarget();
+
+function ConnectorRow({ c, agentName }: { c: AgentConnector; agentName: string }) {
+  const st = statusLabel(c);
+  const { text, invite } = splitDetail(c.detail);
+  const name = PLATFORM_NAME[c.platform];
+  const model = c.config.model ? (MODEL_CHOICES.find((m) => m.id === c.config.model)?.label ?? c.config.model) : null;
+
+  const toggle = async (enabled: boolean) => {
+    upsertConnector({ ...c, enabled, status: enabled ? "connecting" : "stopped", detail: enabled ? undefined : c.detail });
+    try {
+      upsertConnector(await api.updateConnector(c.agentId, c.id, { enabled }));
+    } catch (err) {
+      upsertConnector(c);
+      toast(`Could not ${enabled ? "turn on" : "turn off"} the ${name} bot: ${errorMessage(err)}`, "error");
+    }
+  };
+
+  const remove = () =>
+    openDialog({
+      kind: "confirm",
+      title: `Remove the ${name} bot?`,
+      body: `People can no longer reach ${agentName} through it. Its saved token is deleted. Conversations in ${name} stay there.`,
+      confirmLabel: "Remove bot",
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await api.deleteConnector(c.agentId, c.id);
+          removeConnector(c.id);
+        } catch (err) {
+          toast(`Could not remove the ${name} bot: ${errorMessage(err)}`, "error");
+        }
+      },
+    });
+
+  return (
+    <li className="mcp-row conn-row">
+      <Icon name="message" size={18} className="mcp-icon" />
+      <div className="mcp-text">
+        <span className="conn-head">
+          <span className="mcp-name">{name}</span>
+          <span className={`tag${st.tone ? ` tag-${st.tone}` : ""}`}>{st.label}</span>
+        </span>
+        {c.enabled && text ? <span className={`conn-detail${c.status === "error" ? " is-error" : ""}`}>{text}</span> : null}
+        {c.enabled && invite && c.status === "connected" ? (
+          <a className="conn-invite link" href={invite} target="_blank" rel="noreferrer">
+            Invite it to a Discord server
+            <Icon name="external" size={14} />
+          </a>
+        ) : null}
+        <span className="mcp-sub">
+          {accessSummary(c)}
+          {model ? ` · ${model}` : ""}
+          {c.config.requireMention === false ? " · Answers every message" : ""}
+        </span>
+      </div>
+      <div className="mcp-actions">
+        <Switch checked={c.enabled} onChange={(v) => void toggle(v)} label={`${name} bot on`} />
+        <button type="button" className="icon-btn icon-btn-sm" onClick={() => openDialog({ kind: "connector", agentId: c.agentId, connectorId: c.id })} aria-label={`Edit ${name} bot`}>
+          <Icon name="edit" size={16} />
+        </button>
+        <button type="button" className="icon-btn icon-btn-sm" onClick={remove} aria-label={`Remove ${name} bot`}>
+          <Icon name="trash" size={16} />
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function ConnectorList({ agentId, agentName }: { agentId: string; agentName: string }) {
+  const all = useStore((s) => s.connectors);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const list = useMemo(() => Object.values(all).filter((c) => c.agentId === agentId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [all, agentId]);
+
+  useEffect(() => {
+    let alive = true;
+    setLoaded(false);
+    api
+      .connectors(agentId)
+      .then((l) => {
+        if (!alive) return;
+        setAgentConnectors(agentId, l);
+        setError(null);
+        setLoaded(true);
+      })
+      .catch((err) => alive && setError(errorMessage(err)));
+    return () => {
+      alive = false;
+    };
+  }, [agentId]);
+
+  return (
+    <section className="ap-section">
+      <div className="ap-section-head">
+        <h3 className="panel-section-title">Outside chat apps</h3>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => openDialog({ kind: "connector", agentId })}>
+          <Icon name="plus" size={16} />
+          Add
+        </button>
+      </div>
+      {error ? <p className="field-error">{error}</p> : null}
+      {!loaded && !error ? <p className="help">Loading bots</p> : null}
+      {loaded && list.length === 0 ? (
+        <p className="help">Not connected. Give {agentName} a Discord, Telegram or Slack bot so people can talk to it there.</p>
+      ) : null}
+      {list.length > 0 ? (
+        <ul className="mcp-list" role="list">
+          {list.map((c) => (
+            <ConnectorRow key={c.id} c={c} agentName={agentName} />
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function CallList({ agentId, agentName }: { agentId: string; agentName: string }) {
+  const all = useStore((s) => s.calls);
+  const users = useStore((s) => s.users);
+  const list = useMemo(
+    () =>
+      Object.values(all)
+        .filter((c) => c.agentId === agentId)
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+        .slice(0, 3),
+    [all, agentId],
+  );
+
+  useEffect(() => {
+    api
+      .calls(50)
+      .then(upsertCalls)
+      .catch(() => {
+        /* the list is a nice-to-have */
+      });
+  }, [agentId]);
+
+  if (!list.length) return <p className="help">No calls yet. Calls {agentName} makes or takes show up here.</p>;
+  return (
+    <ol className="ap-activity call-list" role="list">
+      {list.map((c) => {
+        const st = CALL_STATUS[c.status];
+        const who = c.userId ? users[c.userId]?.name : undefined;
+        return (
+          <li key={c.id} title={c.reason || undefined}>
+            <span className="call-row-head">
+              <span className="ap-activity-label">
+                {c.direction === "inbound" ? `${who ?? c.number} called` : `Called ${who ?? c.number}`}
+              </span>
+              <span className={`tag${st.tone ? ` tag-${st.tone}` : ""}`}>
+                {callLive(c) ? <span className="call-pulse" aria-hidden="true" /> : null}
+                {st.label}
+              </span>
+            </span>
+            <span className="ap-activity-meta">
+              {formatWhen(c.startedAt)}
+              {c.endedAt && c.status === "completed" ? `, ${formatDuration(new Date(c.endedAt).getTime() - new Date(c.startedAt).getTime())}` : ""}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 function McpList({ agentId, canEdit }: { agentId: string; canEdit: boolean }) {
   const [servers, setServers] = useState<McpServer[] | null>(null);
@@ -140,6 +306,7 @@ export function AgentPanel({ agentId }: { agentId: string }) {
   const activity = useStore((s) => s.activity);
   const channels = useStore((s) => s.channels);
   const owner = useStore((s) => (agent ? s.users[agent.ownerId] : undefined));
+  const phoneReady = useStore((s) => s.boot?.features.phone ?? false);
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
@@ -201,6 +368,9 @@ export function AgentPanel({ agentId }: { agentId: string }) {
     });
 
   const desktopReady = agent.runtime === "docker" && agent.capabilities.desktop;
+  const isAdmin = me?.role === "owner" || me?.role === "admin";
+  const canCall = agent.capabilities.phone && phoneReady && (isAdmin || me?.id === agent.ownerId);
+  const fullAccess = agent.runtime === "local" && !!agent.capabilities.fullAccess;
 
   return (
     <div className="panel-inner">
@@ -241,6 +411,12 @@ export function AgentPanel({ agentId }: { agentId: string }) {
               Open desktop
             </button>
           ) : null}
+          {canCall ? (
+            <button type="button" className="btn btn-sm" onClick={() => openDialog({ kind: "call", agentId: agent.id })}>
+              <Icon name="phone" size={16} />
+              Call someone
+            </button>
+          ) : null}
         </div>
 
         <section className="ap-section">
@@ -248,8 +424,8 @@ export function AgentPanel({ agentId }: { agentId: string }) {
           <div className="ap-env">
             <div className="ap-env-row">
               <span className="ap-env-kind">
-                <Icon name={agent.runtime === "docker" ? "monitor" : "file"} size={18} />
-                {agent.runtime === "docker" ? "Isolated container with desktop" : "This computer, sandboxed folder"}
+                <Icon name={agent.runtime === "docker" ? "monitor" : fullAccess ? "alert" : "file"} size={18} />
+                {agent.runtime === "docker" ? "Isolated container with desktop" : fullAccess ? "This computer, full access" : "This computer, sandboxed folder"}
               </span>
               <span className={`tag ${state === "running" ? "tag-success" : state === "error" ? "tag-danger" : state === "starting" ? "tag-brass" : ""}`}>
                 {state ? RUNTIME_LABEL[state] : "Checking"}
@@ -296,7 +472,13 @@ export function AgentPanel({ agentId }: { agentId: string }) {
                     {c.label}
                   </li>
                 ))}
-                {!CAPS.some((c) => agent.capabilities[c.key]) ? <li>Chat only</li> : null}
+                {fullAccess ? (
+                  <li>
+                    <Icon name="shield" size={16} />
+                    {agent.capabilities.sudo ? "Full access, with sudo" : "Full access to this computer"}
+                  </li>
+                ) : null}
+                {!CAPS.some((c) => agent.capabilities[c.key]) && !fullAccess ? <li>Chat only</li> : null}
               </ul>
             </dd>
           </dl>
@@ -320,6 +502,19 @@ export function AgentPanel({ agentId }: { agentId: string }) {
             </ol>
           )}
         </section>
+
+        {agent.capabilities.phone && (phoneReady || canEdit) ? (
+          <section className="ap-section">
+            <h3 className="panel-section-title">Phone calls</h3>
+            {phoneReady ? (
+              <CallList agentId={agent.id} agentName={agent.name} />
+            ) : (
+              <p className="help">Phone calls aren't set up for this workspace yet. An admin can turn them on in workspace settings.</p>
+            )}
+          </section>
+        ) : null}
+
+        {canEdit ? <ConnectorList agentId={agent.id} agentName={agent.name} /> : null}
 
         <McpList agentId={agent.id} canEdit={canEdit} />
       </div>

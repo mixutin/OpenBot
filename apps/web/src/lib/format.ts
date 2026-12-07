@@ -81,3 +81,16 @@ export function isoDate(d: Date): string {
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
+
+/** "10:34 AM" today, "yesterday", otherwise "Dec 7". Lowercase words, for use inside a sentence. */
+export function formatSince(iso: string): string {
+  const day = formatDay(iso);
+  if (day === "Today") return `today at ${formatTime(iso)}`;
+  if (day === "Yesterday") return "yesterday";
+  return formatShortDay(iso);
+}
+
+/** Time for today's events, otherwise the date and time. */
+export function formatWhen(iso: string): string {
+  return formatDay(iso) === "Today" ? formatTime(iso) : `${formatShortDay(iso)}, ${formatTime(iso)}`;
+}

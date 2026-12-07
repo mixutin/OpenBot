@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { MODEL_CHOICES, type Settings } from "@openbot/shared";
-import { api, errorMessage } from "../api/client";
+import { api, errorMessage, type PhoneSettings } from "../api/client";
 import { Field } from "../components/Field";
 import { Icon } from "../components/Icon";
 import { ViewHeader } from "../components/ViewHeader";
 import { openDialog, setState, toast, useStore } from "../state/store";
+import { PhoneOptionsCard, PhoneStatusNotice, PHONE_DOCS, WebhookField } from "./PhoneSettings";
 
-function Card({
+export function Card({
   title,
   sub,
   children,
@@ -72,6 +73,13 @@ export function SettingsView() {
   const [accountSid, setAccountSid] = useState("");
   const [authToken, setAuthToken] = useState("");
   const [phoneApiKey, setPhoneApiKey] = useState("");
+  const [phone, setPhone] = useState<PhoneSettings | null>(null);
+
+  const loadPhone = () =>
+    api
+      .phoneSettings()
+      .then(setPhone)
+      .catch(() => setPhone(null));
 
   const apply = (s: Settings) => {
     setSettings(s);
@@ -88,7 +96,8 @@ export function SettingsView() {
       .settings()
       .then(apply)
       .catch((err) => setError(errorMessage(err)));
-  }, [isAdmin]);
+    void loadPhone();
+  }, [isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (section: string, input: Parameters<typeof api.updateSettings>[0], done?: () => void) => {
     setBusy(section);
@@ -107,6 +116,7 @@ export function SettingsView() {
           : {},
       );
       done?.();
+      if (input.phone) void loadPhone();
       toast("Settings saved.", "success");
     } catch (err) {
       toast(`Settings not saved: ${errorMessage(err)}`, "error");
@@ -235,6 +245,12 @@ export function SettingsView() {
                 title="Phone calls"
                 sub="Lets AI employees with phone access call members, for example to ask for a decision or report back when a long task is done. Needs an account with a telephony provider."
                 busy={busy === "phone"}
+                footStart={
+                  <a className="btn btn-sm btn-ghost card-foot-link" href={PHONE_DOCS} target="_blank" rel="noreferrer">
+                    Setup guide
+                    <Icon name="external" size={14} />
+                  </a>
+                }
                 onSave={() =>
                   void save(
                     "phone",
@@ -255,6 +271,7 @@ export function SettingsView() {
                   )
                 }
               >
+                {phone ? <PhoneStatusNotice phone={phone} /> : null}
                 <div className="field-row">
                   <Field label="Provider">
                     {(p) => (
@@ -313,7 +330,10 @@ export function SettingsView() {
                     {settings.phone.configured ? <SecretState set label="Credentials saved" /> : "Credentials are write-only: once saved, they are never shown again."}
                   </p>
                 ) : null}
+                {phone?.webhooks && provider !== "none" ? <WebhookField url={phone.webhooks.voice} /> : null}
               </Card>
+
+              {phone && settings.phone.provider !== "none" ? <PhoneOptionsCard phone={phone} onSaved={setPhone} /> : null}
             </>
           ) : null}
         </div>

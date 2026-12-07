@@ -1,6 +1,9 @@
 import type {
   Agent,
+  AgentConnector,
+  AgentConnectorInput,
   AgentInput,
+  Approval,
   Bootstrap,
   Channel,
   ChannelInput,
@@ -10,10 +13,12 @@ import type {
   McpServerInput,
   MemberRef,
   Message,
+  PhoneCall,
   Role,
   RuntimeInfo,
   Settings,
   SettingsInput,
+  SudoStatus,
   UsageRow,
   User,
 } from "@openbot/shared";
@@ -46,6 +51,41 @@ function one<T>(data: unknown, key: string): T {
 }
 
 export type InviteInfo = InvitePreview;
+
+/** Call options stored under PATCH /api/settings/phone. "" clears a field. */
+export interface PhoneOptions {
+  inboundAgentId?: string;
+  model?: string;
+  language: string;
+  ttsProvider?: string;
+  voice?: string;
+  transcriptionProvider?: string;
+  speechModel?: string;
+  maxCallMinutes: number;
+  maxCallsPerAgentPerHour: number;
+}
+
+/** GET /api/settings/phone (admins). */
+export interface PhoneSettings {
+  configured: boolean;
+  /** Why calls can't be placed, when configured is false. */
+  reason: string | null;
+  provider: "none" | "twilio" | "telnyx";
+  number: string;
+  publicUrl: string | null;
+  webhooks: { voice: string; status: string } | null;
+  options: PhoneOptions;
+  help?: Partial<Record<keyof PhoneOptions, string>>;
+}
+
+export type PhoneOptionsPatch = Partial<Record<keyof PhoneOptions, string | number>>;
+
+export interface CallInput {
+  userId: string;
+  reason: string;
+  context?: string;
+  channelId?: string;
+}
 
 export interface MessagePage {
   messages: Message[];
@@ -117,6 +157,24 @@ export const api = {
     one<McpServer>(await req("PATCH", `/api/agents/${enc(id)}/mcp/${enc(mcpId)}`, input), "server"),
   deleteMcp: (id: string, mcpId: string) => req<unknown>("DELETE", `/api/agents/${enc(id)}/mcp/${enc(mcpId)}`),
 
+  connectors: async (agentId: string) => list<AgentConnector>(await req("GET", `/api/agents/${enc(agentId)}/connectors`), "connectors"),
+  createConnector: async (agentId: string, input: AgentConnectorInput) =>
+    one<AgentConnector>(await req("POST", `/api/agents/${enc(agentId)}/connectors`, input), "connector"),
+  updateConnector: async (agentId: string, connectorId: string, input: Record<string, unknown>) =>
+    one<AgentConnector>(await req("PATCH", `/api/agents/${enc(agentId)}/connectors/${enc(connectorId)}`, input), "connector"),
+  deleteConnector: (agentId: string, connectorId: string) =>
+    req<unknown>("DELETE", `/api/agents/${enc(agentId)}/connectors/${enc(connectorId)}`),
+
+  calls: async (limit = 50) => list<PhoneCall>(await req("GET", `/api/calls?limit=${limit}`), "calls"),
+  placeCall: async (agentId: string, input: CallInput) => one<PhoneCall>(await req("POST", `/api/agents/${enc(agentId)}/call`, input), "call"),
+  phoneSettings: () => req<PhoneSettings>("GET", "/api/settings/phone"),
+  updatePhoneSettings: (patch: PhoneOptionsPatch) => req<PhoneSettings>("PATCH", "/api/settings/phone", patch),
+
+  sudo: () => req<SudoStatus>("GET", "/api/me/sudo"),
+  setSudo: (input: { password?: string; policy: SudoStatus["policy"] }) => req<SudoStatus>("PUT", "/api/me/sudo", input),
+  removeSudo: () => req<unknown>("DELETE", "/api/me/sudo"),
+
+  approvals: async () => list<Approval>(await req("GET", "/api/approvals"), "approvals"),
   decideApproval: (id: string, decision: "allow" | "deny") => req<unknown>("POST", `/api/approvals/${enc(id)}`, { decision }),
 
   usage: async (from: string, to: string) =>

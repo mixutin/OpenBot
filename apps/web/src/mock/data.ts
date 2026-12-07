@@ -1,4 +1,4 @@
-import type { Agent, AgentActivity, Approval, Channel, Invite, McpServer, Message, RuntimeInfo, Settings, UsageRow, User } from "@openbot/shared";
+import type { Agent, AgentActivity, AgentConnector, Approval, Channel, Invite, McpServer, Message, PhoneCall, RuntimeInfo, Settings, SudoStatus, UsageRow, User } from "@openbot/shared";
 
 let seq = 0;
 /** Time-sortable id like the server's: base36 timestamp + counter. */
@@ -17,7 +17,7 @@ export const ME = "u_maria";
 
 export const users: User[] = [
   { id: ME, email: "maria@northwind.dev", name: "Maria Lind", handle: "maria", role: "owner", title: "Head of product", phone: "+358401234567", avatarColor: "#5B7FA6", createdAt: iso(now - 90 * day), disabled: false, online: true },
-  { id: "u_jonas", email: "jonas@northwind.dev", name: "Jonas Berg", handle: "jonas", role: "admin", title: "Engineering lead", avatarColor: "#B07D4F", createdAt: iso(now - 80 * day), disabled: false, online: true },
+  { id: "u_jonas", email: "jonas@northwind.dev", name: "Jonas Berg", handle: "jonas", role: "admin", title: "Engineering lead", phone: "+358405550123", avatarColor: "#B07D4F", createdAt: iso(now - 80 * day), disabled: false, online: true },
   { id: "u_sofia", email: "sofia@northwind.dev", name: "Sofia Ahonen", handle: "sofia", role: "member", title: "Marketing manager", avatarColor: "#A86A72", createdAt: iso(now - 60 * day), disabled: false, online: false },
 ];
 
@@ -305,6 +305,48 @@ export const mcpServers: McpServer[] = [
   { id: "mcp_2", agentId: "a_theo", name: "sentry", transport: "http", url: "https://mcp.sentry.dev/mcp", envKeys: [], headerKeys: ["Authorization"], enabled: true, createdAt: iso(now - 10 * day) },
   { id: "mcp_3", agentId: "a_ada", name: "notion", transport: "http", url: "https://mcp.notion.com/mcp", envKeys: [], headerKeys: ["Authorization"], enabled: false, createdAt: iso(now - 5 * day) },
 ];
+
+export const connectors: AgentConnector[] = [
+  {
+    id: "con_1", agentId: "a_ada", platform: "discord", enabled: true, configured: true, status: "connected",
+    detail: "Connected as Ada#4821. Invite it to a server: https://discord.com/oauth2/authorize?client_id=1318273645501829120&scope=bot&permissions=274877975616",
+    config: { allowedUserIds: ["123456789012345678", "223456789012345678"], requireMention: true, model: "claude-sonnet-5-5" }, createdAt: iso(now - 12 * day),
+  },
+  {
+    id: "con_2", agentId: "a_ada", platform: "telegram", enabled: true, configured: true, status: "error",
+    detail: "Telegram rejected the token. Paste a new one from @BotFather.",
+    config: { requireMention: true }, createdAt: iso(now - 6 * day),
+  },
+  {
+    id: "con_3", agentId: "a_theo", platform: "slack", enabled: false, configured: true, status: "stopped",
+    config: { allowedChannelIds: ["C012AB3CD"], requireMention: false }, createdAt: iso(now - 3 * day),
+  },
+];
+
+export const calls: PhoneCall[] = [
+  {
+    id: "call_1", agentId: "a_ada", userId: ME, direction: "outbound", number: "+358401234567", status: "completed",
+    reason: "The competitor price check is done and the pricing page needs your decision on the annual discount.",
+    transcript: [], startedAt: iso(now - day - 3 * hour), endedAt: iso(now - day - 3 * hour + 4 * min), costUsd: 0.46,
+  },
+  {
+    id: "call_2", agentId: "a_ada", userId: "u_jonas", direction: "outbound", number: "+358405550123", status: "no-answer",
+    reason: "Ask whether the staging migration can run tonight.", transcript: [], startedAt: iso(now - 3 * day), endedAt: iso(now - 3 * day + min), costUsd: 0,
+  },
+];
+
+export const phoneOptions = {
+  inboundAgentId: "a_ada",
+  language: "fi-FI",
+  ttsProvider: "Google",
+  voice: "fi-FI-Wavenet-A",
+  transcriptionProvider: "Google",
+  model: "claude-sonnet-5-5",
+  maxCallMinutes: 15,
+  maxCallsPerAgentPerHour: 10,
+} as Record<string, string | number | undefined>;
+
+export const sudo: SudoStatus = { set: true, policy: "ask", updatedAt: iso(now - 9 * day) };
 
 /** 90 days of plausible usage, deterministic. */
 export function usageRows(from: string, to: string): UsageRow[] {

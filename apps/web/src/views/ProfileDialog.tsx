@@ -1,18 +1,170 @@
-import { useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
+import type { SudoStatus } from "@openbot/shared";
 import { api, errorMessage } from "../api/client";
 import { Avatar } from "../components/Avatar";
 import { Dialog } from "../components/Dialog";
-import { Field } from "../components/Field";
+import { Choice, Field } from "../components/Field";
 import { Icon } from "../components/Icon";
+import { formatSince } from "../lib/format";
 import { getThemePref, setThemePref, type ThemePref } from "../lib/theme";
 import { upsertUser } from "../state/actions";
-import { closeDialog, toast, useStore } from "../state/store";
+import { closeDialog, openDialog, toast, useStore } from "../state/store";
 
 const E164 = /^\+[1-9]\d{6,14}$/;
+
+/** Individual mode: the sudo password full-access agents may use. Never shown back. */
+function SudoSection() {
+  const [status, setStatus] = useState<SudoStatus | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  const [policy, setPolicy] = useState<SudoStatus["policy"]>("ask");
+  const [busy, setBusy] = useState<"save" | "remove" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .sudo()
+      .then((s) => {
+        setStatus(s);
+        setPolicy(s.policy);
+      })
+      .catch((err) => setLoadError(errorMessage(err)));
+  }, []);
+
+  if (loadError) {
+    return (
+      <div className="dialog-section">
+        <p className="dialog-section-title">Sudo password</p>
+        <p className="field-error">{loadError}</p>
+      </div>
+    );
+  }
+  if (!status) {
+    return (
+      <div className="dialog-section">
+        <p className="dialog-section-title">Sudo password</p>
+        <p className="help">Loading</p>
+      </div>
+    );
+  }
+
+  const changed = !!password || (status.set && policy !== status.policy);
+
+  const save = async () => {
+    setError(null);
+    if (!status.set && !password) return setError("Enter your sudo password.");
+    setBusy("save");
+    try {
+      const s = await api.setSudo({ ...(password ? { password } : {}), policy });
+      setStatus(s);
+      setPolicy(s.policy);
+      setPassword("");
+      toast(password ? "Sudo password saved." : "Sudo setting saved.", "success");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const remove = () =>
+    openDialog({
+      kind: "confirm",
+      title: "Remove your sudo password?",
+      body: "AI employees with sudo can't run administrator commands until you save it again.",
+      confirmLabel: "Remove password",
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await api.removeSudo();
+          toast("Sudo password removed.", "success");
+        } catch (err) {
+          toast(`Could not remove the sudo password: ${errorMessage(err)}`, "error");
+        }
+        // The profile dialog was replaced by the confirmation; reopen it.
+        openDialog({ kind: "profile" });
+      },
+    });
+
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (changed) void save();
+    }
+  };
+
+  return (
+    <div className="dialog-section">
+      <div className="sudo-head">
+        <p className="dialog-section-title">Sudo password</p>
+        {status.set ? (
+          <span className="secret-state">
+            <Icon name="check" size={16} />
+            Saved{status.updatedAt ? `, updated ${formatSince(status.updatedAt)}` : ""}
+          </span>
+        ) : (
+          <span className="tag">Not set</span>
+        )}
+      </div>
+      <p className="dialog-section-sub">
+        Stored encrypted on this computer and only used by AI employees you gave full access and sudo; it's never sent to Claude.
+      </p>
+      <Field label={status.set ? "Replace password" : "Password"}>
+        {(p) => (
+          <input
+            {...p}
+            className="input"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={password}
+            placeholder={status.set ? "Saved. Type a new one to replace it" : "Your password for sudo"}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              setError(null);
+            }}
+            onKeyDown={onKey}
+          />
+        )}
+      </Field>
+      <div className="field" style={{ marginTop: 16 }}>
+        <span className="label" id="sudo-policy">
+          When an AI employee needs sudo
+        </span>
+        <Choice
+          label="When an AI employee needs sudo"
+          value={policy}
+          onChange={setPolicy}
+          options={[
+            { value: "ask", title: "Ask me every time", body: "Each command waits until you allow it in the chat." },
+            { value: "auto", title: "Use it without asking", body: "Runs right away. Every use still shows in the work trail." },
+          ]}
+        />
+      </div>
+      {error ? (
+        <p className="field-error" role="alert" style={{ marginTop: 8 }}>
+          {error}
+        </p>
+      ) : null}
+      <div className="sudo-actions">
+        {status.set ? (
+          <button type="button" className="btn btn-sm btn-ghost" disabled={!!busy} onClick={remove}>
+            Remove password
+          </button>
+        ) : null}
+        <button type="button" className="btn btn-sm" disabled={!!busy || !changed} onClick={() => void save()}>
+          {busy === "save" ? <span className="spinner" /> : null}
+          {password ? (status.set ? "Replace password" : "Save password") : "Save setting"}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function ProfileDialog() {
   const me = useStore((s) => s.me);
   const phoneReady = useStore((s) => s.boot?.features.phone ?? false);
+  const individual = useStore((s) => s.boot?.mode === "individual");
   const [name, setName] = useState(me?.name ?? "");
   const [title, setTitle] = useState(me?.title ?? "");
   const [phone, setPhone] = useState(me?.phone ?? "");
@@ -108,6 +260,7 @@ export function ProfileDialog() {
           )}
         </Field>
       </div>
+      {individual ? <SudoSection /> : null}
       <div className="dialog-section">
         <p className="dialog-section-title">Theme</p>
         <p className="dialog-section-sub">Saved on this device.</p>

@@ -1,6 +1,7 @@
-import type { Agent, Channel, MemberRef, Message, ServerEvent, User } from "@openbot/shared";
+import type { Agent, AgentConnector, Channel, MemberRef, Message, PhoneCall, ServerEvent, User } from "@openbot/shared";
 import { api, errorMessage } from "../api/client";
 import { Realtime } from "../api/realtime";
+import { notifyDesktop, startDesktopBridge } from "../lib/desktop";
 import { channelPath, navigate, parseRoute } from "../lib/router";
 import { getState, memberKey, setState, toast, type MessageList, type State } from "./store";
 
@@ -54,6 +55,7 @@ export async function loadWorkspace(): Promise<void> {
     channels: byId(channels),
     me: users.find((u) => u.id === s.me?.id) ?? s.me,
   }));
+  void loadApprovals();
   if (!realtime) {
     realtime = new Realtime({
       onEvent: applyEvent,
@@ -62,6 +64,7 @@ export async function loadWorkspace(): Promise<void> {
     });
     realtime.start();
     setInterval(expireTyping, 1000);
+    startDesktopBridge();
   }
 }
 
@@ -88,6 +91,7 @@ async function resync(): Promise<void> {
   try {
     const [users, agents, channels] = await Promise.all([api.users(), api.agents(), api.channels()]);
     setState({ users: byId(users), agents: byId(agents), channels: byId(channels) });
+    void loadApprovals();
     const route = parseRoute(getState().path);
     if (route.name === "channel") await loadHistory(route.channelId, { fresh: true });
     const panel = getState().panel;
@@ -278,6 +282,52 @@ export async function decideApproval(id: string, decision: "allow" | "deny"): Pr
   }
 }
 
+/** Pending approvals, so approval cards keep working after a reload or reconnect. */
+async function loadApprovals(): Promise<void> {
+  try {
+    const list = await api.approvals();
+    setState((s) => {
+      const approvals = { ...s.approvals };
+      for (const a of list) approvals[a.id] = a;
+      return { approvals };
+    });
+  } catch {
+    /* older servers have no list endpoint; cards still arrive over the socket */
+  }
+}
+
+/* ---------- connectors and calls ---------- */
+
+export function upsertConnector(c: AgentConnector): void {
+  setState((s) => ({ connectors: { ...s.connectors, [c.id]: c } }));
+}
+
+export function removeConnector(id: string): void {
+  setState((s) => {
+    const connectors = { ...s.connectors };
+    delete connectors[id];
+    return { connectors };
+  });
+}
+
+/** Replace the stored connectors of one agent with a fresh list. */
+export function setAgentConnectors(agentId: string, list: AgentConnector[]): void {
+  setState((s) => {
+    const connectors: Record<string, AgentConnector> = {};
+    for (const c of Object.values(s.connectors)) if (c.agentId !== agentId) connectors[c.id] = c;
+    for (const c of list) connectors[c.id] = c;
+    return { connectors };
+  });
+}
+
+export function upsertCalls(list: PhoneCall[]): void {
+  setState((s) => {
+    const calls = { ...s.calls };
+    for (const c of list) calls[c.id] = c;
+    return { calls };
+  });
+}
+
 /* ---------- read state ---------- */
 
 let readTimer: ReturnType<typeof setTimeout> | null = null;
@@ -385,6 +435,37 @@ function mentionsMe(m: Message, me: User | null): boolean {
   return new RegExp(`(^|[^\\w@])@${me.handle}\\b`, "i").test(m.text);
 }
 
+/** Replies that were still streaming when they arrived; notify once they finish. */
+const pendingNotify = new Set<string>();
+const notified = new Set<string>();
+
+/** Native notification (desktop app only) for a mention or a direct message while the window is in the background. */
+function maybeNotify(m: Message): void {
+  if (notified.has(m.id)) return;
+  const s = getState();
+  if (m.author.type === "user" && m.author.id === s.me?.id) return;
+  if (m.author.type === "system") return;
+  const ch = s.channels[m.channelId];
+  if (!ch) return;
+  const direct = ch.kind !== "channel";
+  if (!direct && !mentionsMe(m, s.me)) return;
+  if (document.visibilityState === "visible" && document.hasFocus()) return;
+  notified.add(m.id);
+  const author = m.author.type === "agent" ? s.agents[m.author.id]?.name : s.users[m.author.id]?.name;
+  const where = ch.kind === "channel" ? ` in #${ch.name}` : ch.kind === "group" ? " in a group chat" : "";
+  const body = m.text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "")
+    .replace(/[*_`#>~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  notifyDesktop(`${author ?? "Someone"}${where}`, body.length > 180 ? `${body.slice(0, 179)}…` : body || "Sent a message", {
+    tag: m.id,
+    path: channelPath(m.channelId),
+  });
+}
+
 export function applyEvent(ev: ServerEvent): void {
   const s = getState();
   switch (ev.type) {
@@ -408,6 +489,10 @@ export function applyEvent(ev: ServerEvent): void {
         return { ...patch, typing };
       });
       if (m.threadRootId) bumpReplyCount(m.threadRootId, m);
+      if (isNew) {
+        if (m.status === "streaming") pendingNotify.add(m.id);
+        else maybeNotify(m);
+      }
       const mine = m.author.type === "user" && m.author.id === s.me?.id;
       if (isNew && !mine && !m.threadRootId) {
         const visible = currentChannelId() === m.channelId && document.visibilityState === "visible";
@@ -429,6 +514,10 @@ export function applyEvent(ev: ServerEvent): void {
     }
     case "message.updated":
       upsertMessage(ev.message);
+      if (pendingNotify.has(ev.message.id) && ev.message.status !== "streaming") {
+        pendingNotify.delete(ev.message.id);
+        if (ev.message.status === "complete") maybeNotify(ev.message);
+      }
       if (ev.message.metadata.activity) {
         setState((st) => {
           const activity = { ...st.activity };
@@ -501,7 +590,11 @@ export function applyEvent(ev: ServerEvent): void {
     case "approval.resolved":
       setState((st) => ({ approvals: { ...st.approvals, [ev.approval.id]: ev.approval } }));
       return;
+    case "connector.updated":
+      upsertConnector(ev.connector);
+      return;
     case "call.updated":
+      upsertCalls([ev.call]);
       if (ev.call.status === "failed") {
         const a = s.agents[ev.call.agentId];
         toast(`${a?.name ?? "An agent"} could not complete the call to ${ev.call.number}.`, "error");

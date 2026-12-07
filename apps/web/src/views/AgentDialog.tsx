@@ -14,6 +14,7 @@ import { api, errorMessage } from "../api/client";
 import { AVATAR_COLORS, AvatarFace } from "../components/Avatar";
 import { Dialog } from "../components/Dialog";
 import { Choice, Field, ToggleRow } from "../components/Field";
+import { Icon } from "../components/Icon";
 import { navigate } from "../lib/router";
 import { openConversationWith, upsertAgent } from "../state/actions";
 import { closeDialog, getState, openDialog, openPanel, toast, useStore } from "../state/store";
@@ -54,6 +55,8 @@ export function AgentDialog({ agentId }: { agentId?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
 
+  const individual = mode === "individual";
+  const fullAccess = individual && runtime === "local" && !!caps.fullAccess;
   const effectiveHandle = handleTouched ? handle : name.trim() ? toHandle(name) : "";
   const setCap = (k: keyof AgentCapabilities, v: boolean) => setCaps((c) => ({ ...c, [k]: v }));
 
@@ -73,7 +76,11 @@ export function AgentDialog({ agentId }: { agentId?: string }) {
       model,
       effort,
       runtime,
-      capabilities: { ...caps, desktop: runtime === "docker" && caps.desktop },
+      capabilities: {
+        ...caps,
+        desktop: runtime === "docker" && caps.desktop,
+        ...(individual ? { fullAccess, sudo: fullAccess && !!caps.sudo } : {}),
+      },
       visibility,
     };
     try {
@@ -252,11 +259,50 @@ export function AgentDialog({ agentId }: { agentId?: string }) {
             },
             {
               value: "local",
-              title: "This computer, sandboxed folder",
-              body: "Works in its own folder on the machine running OpenBot. Anything outside that folder asks you first. No desktop.",
+              title: fullAccess ? "This computer, full access" : "This computer, sandboxed folder",
+              body: fullAccess
+                ? "Runs on this computer as you, without a sandbox. No desktop."
+                : "Works in its own folder on the machine running OpenBot. Anything outside that folder asks you first. No desktop.",
             },
           ]}
         />
+        {individual ? (
+          <div className="full-access">
+            <ToggleRow
+              icon="alert"
+              title="Full access to this computer"
+              body={
+                runtime === "local"
+                  ? "Drops the sandbox: it can read, change and delete anything your user account can."
+                  : "Only for AI employees that work on this computer."
+              }
+              checked={fullAccess}
+              disabled={runtime !== "local"}
+              onChange={(v) => setCaps((c) => ({ ...c, fullAccess: v, sudo: v ? c.sudo : false }))}
+            />
+            {fullAccess ? (
+              <div className="notice notice-danger" role="note">
+                <Icon name="alert" size={18} />
+                <span>
+                  {name.trim() || "This AI employee"} can open, change and delete your files, use your signed-in apps and run any program as you, without asking.
+                  Mistakes can't be undone. Turn this on only for work you'd trust a person with at your keyboard.
+                </span>
+              </div>
+            ) : null}
+            <ToggleRow
+              icon="shield"
+              title="Can use sudo"
+              body={
+                fullAccess
+                  ? "Runs commands as administrator with the sudo password saved in your profile. You choose there whether each use needs your approval."
+                  : "Needs full access to this computer."
+              }
+              checked={fullAccess && !!caps.sudo}
+              disabled={!fullAccess}
+              onChange={(v) => setCap("sudo", v)}
+            />
+          </div>
+        ) : null}
       </div>
 
       <div className="dialog-section">

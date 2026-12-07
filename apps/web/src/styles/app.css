@@ -1855,6 +1855,7 @@
 
 .ap-cta {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 16px 20px 4px;
 }
@@ -2922,6 +2923,338 @@
   height: 100%;
   border-radius: 2px;
   background: var(--brass);
+}
+
+/* ---------- links, hints, notices ---------- */
+
+a.btn:hover {
+  text-decoration: none;
+}
+
+.link {
+  color: var(--brass-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--brass-line);
+  text-underline-offset: 3px;
+}
+
+.link:hover {
+  text-decoration-color: currentColor;
+}
+
+.link-btn {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  color: var(--brass-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--brass-line);
+  text-underline-offset: 3px;
+}
+
+.link-btn:hover {
+  text-decoration-color: currentColor;
+}
+
+.hint-box {
+  padding: 10px 12px;
+  border-radius: var(--r-control);
+  background: var(--surface);
+  font-size: var(--fs-13);
+  line-height: 19px;
+  color: var(--text-muted);
+}
+
+.hint-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hint-steps li::marker {
+  color: var(--text-faint);
+}
+
+.notice > span {
+  min-width: 0;
+}
+
+.notice strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.notice-success {
+  background: var(--success-soft);
+  color: var(--text);
+}
+
+.notice-success svg {
+  color: var(--success);
+}
+
+.notice-warn {
+  background: var(--brass-soft);
+  color: var(--text);
+}
+
+.notice-warn svg {
+  color: var(--brass-ink);
+}
+
+.input-mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-13);
+}
+
+.input-with-action .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.input-with-action .btn {
+  height: 36px;
+  flex: none;
+}
+
+/* ---------- ID chip input ---------- */
+
+.idlist {
+  cursor: text;
+  min-height: 36px;
+  padding: 3px 6px;
+  gap: 4px;
+}
+
+.idlist.is-invalid {
+  border-color: var(--danger);
+}
+
+.idlist.is-invalid:focus-within {
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+.idlist-chip {
+  height: 26px;
+  padding-left: 8px;
+  gap: 2px;
+  font-weight: 450;
+}
+
+.idlist-value {
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
+.idlist-chip.is-invalid {
+  gap: 4px;
+  padding-left: 6px;
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, transparent);
+}
+
+.idlist-chip.is-invalid .chip-x {
+  color: var(--danger-ink);
+}
+
+.idlist-input {
+  height: 26px;
+  padding: 0 4px;
+  font-size: var(--fs-14);
+}
+
+/* ---------- connectors and calls (agent panel) ---------- */
+
+.conn-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.conn-detail {
+  margin-top: 2px;
+  font-size: var(--fs-13);
+  line-height: 18px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.conn-detail.is-error {
+  color: var(--danger-ink);
+}
+
+.conn-invite {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin-top: 4px;
+  font-size: var(--fs-13);
+  line-height: 18px;
+}
+
+.conn-row .mcp-sub {
+  margin-top: 4px;
+  white-space: normal;
+}
+
+.call-list li {
+  gap: 2px;
+}
+
+.call-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.call-pulse {
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: call-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes call-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .call-pulse {
+    animation: none;
+  }
+}
+
+.call-status {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.call-status-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.call-status-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.call-status-title {
+  font-weight: 600;
+}
+
+.call-reason {
+  padding: 10px 12px;
+  border-radius: var(--r-control);
+  background: var(--surface);
+  font-size: var(--fs-13);
+  line-height: 19px;
+  color: var(--text-muted);
+}
+
+.call-transcript {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-13);
+  line-height: 19px;
+}
+
+.call-speaker {
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+/* ---------- agent dialog: full access ---------- */
+
+.full-access {
+  margin-top: 12px;
+}
+
+.full-access .notice {
+  margin: 2px 0 6px 30px;
+}
+
+/* ---------- profile: sudo ---------- */
+
+.sudo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.sudo-head .dialog-section-title {
+  margin-bottom: 0;
+}
+
+.sudo-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.phone-notice {
+  margin-bottom: 16px;
+}
+
+.phone-webhook {
+  margin-top: 16px;
+}
+
+.card-foot-link {
+  margin-left: -10px;
+}
+
+.hint-box p {
+  margin: 0;
+}
+
+/* ---------- desktop app (macOS): title bar area ---------- */
+
+html[data-openbot-desktop="darwin"] body::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  z-index: 100;
+  -webkit-app-region: drag;
+  pointer-events: none;
+}
+
+html[data-openbot-desktop="darwin"] .side-top,
+html[data-openbot-desktop="darwin"] .conv-header,
+html[data-openbot-desktop="darwin"] .panel-header,
+html[data-openbot-desktop="darwin"] .auth-brand {
+  -webkit-app-region: drag;
+}
+
+html[data-openbot-desktop="darwin"] .side-top {
+  padding-left: 78px;
+}
+
+html[data-openbot-desktop="darwin"] :is(button, a, input, select, textarea, [role="button"], [role="switch"], [role="radio"], .menu, .dialog, .overlay) {
+  -webkit-app-region: no-drag;
 }
 
 /* ---------- responsive ---------- */

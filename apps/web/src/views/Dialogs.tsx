@@ -10,6 +10,8 @@ import { channelPath, navigate } from "../lib/router";
 import { loadHistory, openConversationWith, upsertChannel } from "../state/actions";
 import { closeDialog, toast, useStore, type Dialog as DialogState } from "../state/store";
 import { AgentDialog } from "./AgentDialog";
+import { CallDialog } from "./CallDialog";
+import { ConnectorDialog } from "./ConnectorDialog";
 import { McpDialog } from "./McpDialog";
 import { ProfileDialog } from "./ProfileDialog";
 import { QuickSwitcher } from "./QuickSwitcher";
@@ -330,6 +332,10 @@ export function Dialogs() {
       return <AgentDialog agentId={d.agentId} />;
     case "mcp":
       return <McpDialog agentId={d.agentId} mcpId={d.mcpId} />;
+    case "connector":
+      return <ConnectorDialog agentId={d.agentId} connectorId={d.connectorId} />;
+    case "call":
+      return <CallDialog agentId={d.agentId} />;
     case "profile":
       return <ProfileDialog />;
     case "addMembers":
