@@ -123,6 +123,8 @@ export class DockerExecProcess extends EventEmitter implements SpawnedProcess {
     this.stdout.end();
     this.stderr.end();
     this.stdin.unpipe();
+    // The process is gone and its output was read: drop our half of the connection too.
+    this.stream?.destroy();
     // Let readers drain stdout before they hear about the exit.
     setImmediate(() => this.emit("exit", code, signal));
   }
@@ -135,6 +137,13 @@ export class DockerExecProcess extends EventEmitter implements SpawnedProcess {
     void container
       .exec({ Cmd: ["/bin/sh", "-c", `kill -${sig} "$(cat "$0")" 2>/dev/null; rm -f "$0"`, this.pidFile], User: user, AttachStdout: false, AttachStderr: false })
       .then((e) => e.start({ Detach: true }))
+      // The detached start still answers with a stream; drain it so the connection closes.
+      .then((res) => {
+        res.on("error", () => undefined);
+        res.on("end", () => res.destroy());
+        res.resume();
+        setTimeout(() => res.destroy(), 5000).unref();
+      })
       .catch((err: Error) => this.opts.log.debug(`Could not signal a process in the container: ${err.message}`));
     // Give the process a moment to exit on its own, then drop the connection.
     setTimeout(() => this.stream?.destroy(), 3000).unref();

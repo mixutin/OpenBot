@@ -1,0 +1,10 @@
+#!/bin/sh
+# Fake Claude Code: reports its args/env, then echoes stdin lines until EOF.
+echo "args:$*"
+echo "base:$ANTHROPIC_BASE_URL"
+echo "token:${ANTHROPIC_AUTH_TOKEN:+set}"
+echo "apikey:${ANTHROPIC_API_KEY:-none}"
+echo "user:$(id -un) cwd:$(pwd)"
+while IFS= read -r line; do echo "got:$line"; done
+echo "eof"
+exit 3

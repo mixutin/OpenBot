@@ -14,6 +14,9 @@
   copyDesktopItems,
 
   claude-code,
+  # Sandbox for agents that run on this computer (Claude Code uses bubblewrap + socat on Linux).
+  bubblewrap,
+  socat,
 
   # The withDesktop build of ./package.nix.
   openbot,
@@ -65,6 +68,7 @@ stdenv.mkDerivation {
     fi
 
     makeWrapper ${lib.getExe electron} $out/bin/openbot-desktop \
+      ${lib.optionalString stdenv.hostPlatform.isLinux "--suffix PATH : ${lib.makeBinPath [ bubblewrap socat ]}"} \
       --add-flags ${app} \
       --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true}}" \
       --set OPENBOT_NIX 1 \

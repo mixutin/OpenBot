@@ -122,7 +122,12 @@ printf 'header = "Authorization: Bearer %s"\\n' "$OPENBOT_SUDO_TOKEN" |
 }
 
 const sudoInput = z.object({
-  password: z.string().min(1, "Enter your sudo password.").max(1024).optional(),
+  password: z
+    .string()
+    .min(1, "Enter your sudo password.")
+    .max(1024)
+    .regex(/^[^\r\n]*$/, "A sudo password can't contain line breaks.")
+    .optional(),
   policy: z.enum(["ask", "auto"]).default("ask"),
 });
 

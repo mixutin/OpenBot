@@ -19,6 +19,9 @@
   removeReferencesTo,
   cctools,
   claude-code,
+  # Sandbox for agents that run on this computer (Claude Code uses bubblewrap + socat on Linux).
+  bubblewrap,
+  socat,
 
   # The source tree (./source.nix) and the version to report.
   src,
@@ -151,6 +154,7 @@ stdenv.mkDerivation (finalAttrs: {
     done
 
     makeWrapper ${lib.getExe nodejs} $out/bin/openbot \
+      ${lib.optionalString stdenv.hostPlatform.isLinux "--suffix PATH : ${lib.makeBinPath [ bubblewrap socat ]}"} \
       --add-flags "--disable-warning=ExperimentalWarning" \
       --add-flags "$lib/apps/server/dist/cli/index.js" \
       --set-default OPENBOT_WEB_DIR "$lib/apps/web/dist" \

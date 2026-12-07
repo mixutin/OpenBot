@@ -26,6 +26,9 @@ const SERVER_PREFIXES = ["OPENBOT_", "npm_"];
 /** SDK/Claude Code variables that make sense inside a container (no host paths). */
 const CONTAINER_ALLOWED = /^(CLAUDE_CODE_(ENTRYPOINT|ENABLE_SDK_FILE_CHECKPOINTING|DISABLE_\w+|MAX_OUTPUT_TOKENS|EFFORT_LEVEL)|CLAUDE_AGENT_SDK_\w+|CLAUDECODE|MCP_\w+|MAX_THINKING_TOKENS|MAX_MCP_OUTPUT_TOKENS|DISABLE_\w+|ENABLE_\w+|BASH_(DEFAULT|MAX)_\w+|BUN_ENABLE_CRASH_REPORTING|DEBUG|ANTHROPIC_(MODEL|SMALL_FAST_MODEL|DEFAULT_\w+_MODEL|BETAS))$/;
 
+/** Claude Code and hosting variables of the server's own environment. */
+const HOST_CLAUDE = /^(CLAUDE|CCR_)/;
+
 type Env = Record<string, string | undefined>;
 
 function isSecretValue(value: string, secretValues: Iterable<string | undefined>): boolean {
@@ -41,15 +44,28 @@ export function scrubEnv(source: Env, secretValues: Iterable<string | undefined>
     if (value === undefined) continue;
     const upper = name.toUpperCase();
     if (SECRET_NAMES.has(upper) || SERVER_PREFIXES.some((p) => name.startsWith(p))) continue;
+    // A Claude Code session the server itself runs in (a terminal, CI, a hosted
+    // environment) must not leak its session, auth or remote settings into agents.
+    if (HOST_CLAUDE.test(upper) && !CONTAINER_ALLOWED.test(name)) continue;
     if (isSecretValue(value, secrets)) continue;
     out[name] = value;
   }
   return out;
 }
 
-/** Environment for a Claude Code process on the host: scrubbed host + SDK env, then the launch's variables. */
-export function localProcessEnv(spawnEnv: Env, launchEnv: Record<string, string>, secretValues: Iterable<string | undefined> = []): Record<string, string> {
-  return { ...scrubEnv(spawnEnv, secretValues), ...launchEnv };
+/**
+ * Environment for a Claude Code process on the host: the scrubbed host
+ * environment (PATH, HOME, ... even when the runner passes only its own
+ * variables), then the scrubbed SDK environment, then the launch's variables.
+ */
+export function localProcessEnv(
+  spawnEnv: Env,
+  launchEnv: Record<string, string>,
+  secretValues: Iterable<string | undefined> = [],
+  base: Env = process.env,
+): Record<string, string> {
+  const secrets = [...secretValues];
+  return { ...scrubEnv(base, secrets), ...scrubEnv(spawnEnv, secrets), ...launchEnv };
 }
 
 /** Environment for a Claude Code process in a container: only safe SDK variables, then the launch's. */

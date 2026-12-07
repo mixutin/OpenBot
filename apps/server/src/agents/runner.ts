@@ -51,6 +51,8 @@ export const FRIENDLY = {
   overloaded: "The Anthropic API is overloaded right now. Try again in a minute.",
   maxTurns: "I stopped because I reached the step limit for one reply. Say \"continue\" and I'll pick up where I left off.",
   maxBudget: "I stopped because this reply reached its spending limit. Say \"continue\" if you want me to keep going.",
+  sandbox:
+    "I can't work in my sandbox because this computer is missing bubblewrap and socat. Install them (for example `sudo apt install bubblewrap socat`; the NixOS package includes them), or switch me to Docker or full access in my settings.",
   generic: (detail?: string) => `Something went wrong while I was working${detail ? `: ${detail.slice(0, 300)}` : "."}`,
 };
 
@@ -128,6 +130,12 @@ function errorFromStatus(status: number | null | undefined): string | undefined 
   if (status === 429) return FRIENDLY.rateLimit;
   if (status === 529) return FRIENDLY.overloaded;
   return undefined;
+}
+
+/** A generic error, unless the detail shows a known setup problem. */
+function genericError(detail?: string): string {
+  if (detail && /sandbox (is )?required but unavailable|bubblewrap|socat not installed/i.test(detail)) return FRIENDLY.sandbox;
+  return FRIENDLY.generic(detail);
 }
 
 function errorFromAssistant(code: string | undefined): string | undefined {
@@ -663,6 +671,7 @@ export class Runner implements AgentRunner {
         cwd: launch.cwd,
         env,
         spawnClaudeCodeProcess: launch.spawn,
+        ...(launch.executable ? { pathToClaudeCodeExecutable: launch.executable } : {}),
         ...(launch.sandbox ? { sandbox: launch.sandbox as SandboxSettings } : {}),
         mcpServers,
         settingSources: [],
@@ -712,7 +721,7 @@ export class Runner implements AgentRunner {
       if (isAbort(err, p.controller.signal)) return done({ status: "stopped", text, sessionId });
       this.ctx.log.warn(`Claude Code run of @${agent.handle} failed:`, err);
       const failedResume = Boolean(p.resume) && !sawOutput;
-      return done({ status: "error", text, sessionId, error: FRIENDLY.generic((err as Error).message), resumeFailed: failedResume });
+      return done({ status: "error", text, sessionId, error: genericError((err as Error).message), resumeFailed: failedResume });
     } finally {
       try {
         launch.release();
@@ -733,9 +742,9 @@ export class Runner implements AgentRunner {
     if (resultMsg.subtype === "error_max_turns") error = FRIENDLY.maxTurns;
     else if (resultMsg.subtype === "error_max_budget_usd") error = FRIENDLY.maxBudget;
     else if (resultMsg.subtype === "success") {
-      error = errorFromAssistant(assistantError) ?? errorFromStatus(resultMsg.api_error_status) ?? FRIENDLY.generic(resultMsg.result.slice(0, 300));
+      error = errorFromAssistant(assistantError) ?? errorFromStatus(resultMsg.api_error_status) ?? genericError(resultMsg.result.slice(0, 300));
     } else {
-      error = errorFromAssistant(assistantError) ?? FRIENDLY.generic(resultMsg.errors.join("; ").slice(0, 300) || undefined);
+      error = errorFromAssistant(assistantError) ?? genericError(resultMsg.errors.join("; ").slice(0, 300) || undefined);
     }
     const resumeFailed = Boolean(p.resume) && !sawOutput && resultMsg.subtype === "error_during_execution";
     return done({ status: "error", text, sessionId, costUsd, error, resumeFailed });

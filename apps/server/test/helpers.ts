@@ -31,9 +31,10 @@ export async function startTestServer(opts: StartServerOptions & { mode?: "indiv
   const server = await startServer({
     listen: false,
     env: {},
-    log: new Logger("silent"),
+    log: new Logger((process.env.OPENBOT_TEST_LOG as "debug" | undefined) ?? "silent"),
     ...opts,
-    config: { mode: opts.mode ?? "enterprise", dataDir, host: "127.0.0.1", port: 0, ...opts.config, logLevel: "silent" },
+    // webDir points at an empty folder so tests behave the same whether or not apps/web is built.
+    config: { mode: opts.mode ?? "enterprise", dataDir, webDir: dataDir, host: "127.0.0.1", port: 0, ...opts.config, logLevel: (process.env.OPENBOT_TEST_LOG as "debug" | undefined) ?? "silent" },
   });
   const test = server as TestServer;
   test.dataDir = dataDir;

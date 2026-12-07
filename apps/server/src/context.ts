@@ -72,7 +72,8 @@ export function createContext({ config, log, launchToken }: CreateContextOptions
   const messages = new MessageService(db, hub, bus, channels, agents);
   const closeHandlers: Array<() => Promise<void> | void> = [];
 
-  const ctx: ServerContext = {
+  // runtimes, runner and approvals are filled in by their extensions (see extensions.ts).
+  const ctx = {
     config,
     log,
     db,
@@ -109,6 +110,6 @@ export function createContext({ config, log, launchToken }: CreateContextOptions
       }
       closeHandlers.length = 0;
     },
-  };
+  } as ServerContext;
   return ctx;
 }
