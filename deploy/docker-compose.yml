@@ -1,0 +1,88 @@
+# OpenBot on a server: the OpenBot server plus Caddy for HTTPS.
+# Setup guide: docs/deploy.md
+#
+#   cd deploy
+#   cp .env.example .env      # then edit it
+#   docker compose up -d
+#
+# Agents do not run in this file. The server creates one container per agent
+# through the host's Docker daemon (openbot-agent-<id>, on the openbot-agents
+# network) and removes it when the agent is deleted.
+
+name: openbot
+
+services:
+  openbot:
+    # Prebuilt multi-arch image from GitHub Releases CI. To run your own build
+    # of this checkout instead, set OPENBOT_SERVER_IMAGE=openbot-server:local
+    # in .env and start with `docker compose up -d --build`.
+    image: ${OPENBOT_SERVER_IMAGE:-ghcr.io/mixutin/openbot-server:latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    restart: unless-stopped
+    # Do not set `hostname:` here. The server finds its own container through
+    # the Docker API by its hostname (the container id) so it can join the
+    # openbot-agents network; agent containers reach the server's LLM relay
+    # (/llm) and the server reaches their desktops (noVNC) over that network.
+    # The network is created and joined by the server at runtime, so it is not
+    # declared here (Compose would try to delete it on `down` while agent
+    # containers still use it).
+    env_file: .env
+    environment:
+      OPENBOT_MODE: enterprise
+      OPENBOT_HOST: 0.0.0.0
+      OPENBOT_PORT: "7420"
+      OPENBOT_DATA_DIR: /data
+      OPENBOT_PUBLIC_URL: ${OPENBOT_PUBLIC_URL:-https://${OPENBOT_DOMAIN:?Set OPENBOT_DOMAIN in deploy/.env}}
+      # Image the server starts agent containers from. runtime/build.sh
+      # builds openbot/agent-runtime:latest on this machine; set it to
+      # ghcr.io/mixutin/openbot-agent-runtime:latest in .env to download the
+      # prebuilt one instead (the server pulls it on first use).
+      OPENBOT_RUNTIME_IMAGE: ${OPENBOT_RUNTIME_IMAGE:-openbot/agent-runtime:latest}
+    volumes:
+      # Database (openbot.db) and the server secret (secret.key). Back it up.
+      - data:/data
+      # Root-equivalent access to the host's Docker daemon, needed to create
+      # and manage agent containers. Read docs/deploy.md ("The Docker socket").
+      # Agent containers never get this socket.
+      - /var/run/docker.sock:/var/run/docker.sock
+    # The image runs as the unprivileged user "node"; this group lets it use
+    # the socket. Set DOCKER_GID in .env to the socket's group id:
+    #   stat -c %g /var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:-999}"
+    # No published port: only Caddy talks to the server.
+    expose:
+      - "7420"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - openbot
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    environment:
+      OPENBOT_DOMAIN: ${OPENBOT_DOMAIN:?Set OPENBOT_DOMAIN in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # certificates and ACME account
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  data:
+  caddy-data:
+  caddy-config:

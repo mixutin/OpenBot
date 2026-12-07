@@ -61,6 +61,8 @@ export interface LaunchRequest {
   /** Person on whose behalf this run happens (for usage accounting and sudo), if any. */
   userId: string | null;
   runId: string;
+  /** "external" for connector and phone conversations (outside people); default "workspace". */
+  surface?: "workspace" | "external";
 }
 
 export interface RuntimeManager {
@@ -107,6 +109,10 @@ export interface ExternalRequest {
   /** Called with text deltas while the agent writes, if the caller wants to stream. */
   onDelta?: (delta: string) => void;
   onActivity?: (activity: AgentActivity) => void;
+  /** Talk only, no tools at all (e.g. a phone caller whose number isn't verified). */
+  noTools?: boolean;
+  /** "phone" for calls with a member; anything else (default) is an outside chat where anyone may write. */
+  source?: "connector" | "phone";
 }
 
 export interface ExternalResult {

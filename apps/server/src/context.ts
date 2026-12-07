@@ -18,6 +18,7 @@ import type { ServerConfig } from "./lib/config.js";
 import type { Logger } from "./lib/logger.js";
 import { loadOrCreateSecret, SecretBox } from "./lib/secret.js";
 import { VERSION } from "./lib/version.js";
+import { ProxyTrust } from "./http/proxy-trust.js";
 import { RealtimeHub } from "./realtime/hub.js";
 import { SettingsService } from "./settings/service.js";
 import { UserStore } from "./users/store.js";
@@ -39,6 +40,8 @@ export interface ServerContext {
   settings: SettingsService;
   /** Feature flags other modules switch on (e.g. the runtime module sets docker once it reaches Docker). */
   features: { docker: boolean };
+  /** Which peers may act as reverse proxies when trustProxy is "auto" (the runtime module adds the agents' networks). */
+  proxyTrust: ProxyTrust;
   version: string;
   /** Individual mode: the token GET /api/auth/local accepts. */
   launchToken?: string;
@@ -70,6 +73,8 @@ export function createContext({ config, log, launchToken }: CreateContextOptions
   const channels = new ChannelService(db, hub, users, agents);
   hub.setMembership(channels);
   const messages = new MessageService(db, hub, bus, channels, agents);
+  const sessions = new SessionStore(db);
+  hub.setSessionCheck((id) => sessions.isActive(id));
   const closeHandlers: Array<() => Promise<void> | void> = [];
 
   // runtimes, runner and approvals are filled in by their extensions (see extensions.ts).
@@ -81,13 +86,14 @@ export function createContext({ config, log, launchToken }: CreateContextOptions
     bus,
     hub,
     users,
-    sessions: new SessionStore(db),
+    sessions,
     invites: new InviteStore(db),
     agents,
     channels,
     messages,
     settings: new SettingsService(db, secrets, config),
     features: { docker: false },
+    proxyTrust: new ProxyTrust(),
     version: VERSION,
     launchToken,
     port: null,

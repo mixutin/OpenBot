@@ -134,6 +134,23 @@ describe("phone: outbound call", () => {
     assert.equal(s.fetchCalls.length, 0);
   });
 
+  test("one person gets a limited number of calls an hour, however many agents call", async () => {
+    const zed = s.addUser({ name: "Zed", phone: "+358409090909" });
+    const first = s.ctx.agents.create({ name: "First", ownerId: zed.id, visibility: "private" });
+    const second = s.ctx.agents.create({ name: "Second", ownerId: zed.id, visibility: "private" });
+    await s.api("PATCH", "/api/settings/phone", { cookie: admin.cookie, body: { maxCallsPerAgentPerHour: 1 } });
+    try {
+      const ok = await s.api("POST", `/api/agents/${first.id}/call`, { cookie: zed.cookie, body: { userId: zed.id, reason: "test" } });
+      assert.equal(ok.status, 201, JSON.stringify(ok.body));
+      s.ctx.db.run("UPDATE phone_calls SET status = 'completed', ended_at = ? WHERE id = ?", new Date().toISOString(), ok.body.id);
+      const again = await s.api("POST", `/api/agents/${second.id}/call`, { cookie: zed.cookie, body: { userId: zed.id, reason: "test" } });
+      assert.equal(again.status, 429);
+      assert.match(again.body.error.message, /Zed has been called too many times/);
+    } finally {
+      await s.api("PATCH", "/api/settings/phone", { cookie: admin.cookie, body: { maxCallsPerAgentPerHour: 10 } });
+    }
+  });
+
   test("agents need the phone capability for placeCall", async () => {
     await assert.rejects(s.ctx.phone!.placeCall({ agentId, userId: ana.id, reason: "x" }), /phone capability/);
   });
@@ -419,8 +436,31 @@ describe("phone: inbound calls", () => {
     await waitFor(() => relay.received.some((m) => m.last));
     const req = s.runner.requests.at(-1)!;
     assert.equal(req.model, "claude-haiku-5-5", "phone.model overrides the agent's model");
-    assert.match(req.prompt, /Fia called you\./);
+    // Caller ID alone isn't proof: the agent talks without tools and is told the caller is unverified.
+    assert.match(req.prompt, /isn't verified/);
+    assert.doesNotMatch(req.prompt, /Fia called you\./);
+    assert.equal(req.noTools, true);
     relay.ws.close();
     await waitFor(() => s.phone.calls.get(row.id)!.status === "completed");
+
+    // A number the carrier verified (STIR/SHAKEN A) gets the agent's tools.
+    const verifiedParams = { ...params, CallSid: "CAin3", StirVerstat: "TN-Validation-Passed-A" };
+    const verified = await s.webhook("/api/phone/twilio/voice", verifiedParams);
+    const relay2 = await openRelay(s, attribute(verified.body, "ConversationRelay", "url")!);
+    relay2.send({ type: "prompt", voicePrompt: "Hei", last: true });
+    await waitFor(() => relay2.received.some((m) => m.last));
+    const req2 = s.runner.requests.at(-1)!;
+    assert.match(req2.prompt, /Fia called you\./);
+    assert.ok(!req2.noTools);
+    relay2.ws.close();
+    await waitFor(() => s.phone.calls.getByProviderId("CAin3")!.status === "completed");
+  });
+
+  test("a number on two profiles identifies nobody", async () => {
+    s.addUser({ name: "Gus", phone: "+358402020202" });
+    s.addUser({ name: "Hal", phone: "+358402020202" });
+    const res = await s.webhook("/api/phone/twilio/voice", { CallSid: "CAdup", From: "+358402020202", To: FROM_NUMBER, Direction: "inbound", CallStatus: "ringing" });
+    assert.match(res.body, /<Hangup\/>/);
+    assert.equal(s.phone.calls.getByProviderId("CAdup"), undefined);
   });
 });

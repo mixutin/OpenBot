@@ -22,6 +22,8 @@ const MAX_CLIENT_MESSAGE_BYTES = 4 * 1024;
 
 interface Client {
   userId: string;
+  /** The sign-in session the socket was opened with (closed when it ends). */
+  sessionId: string | null;
   socket: WebSocket;
   alive: boolean;
 }
@@ -30,6 +32,7 @@ export class RealtimeHub {
   private readonly clients = new Map<string, Set<Client>>();
   private readonly lastTyping = new Map<string, number>();
   private membership: Membership | null = null;
+  private sessionActive: ((sessionId: string) => boolean) | null = null;
   private readonly timer: NodeJS.Timeout;
 
   constructor(private readonly log: Logger) {
@@ -41,9 +44,14 @@ export class RealtimeHub {
     this.membership = membership;
   }
 
+  /** How the heartbeat checks that a socket's session still exists and hasn't expired. */
+  setSessionCheck(active: (sessionId: string) => boolean): void {
+    this.sessionActive = active;
+  }
+
   /** Register a signed-in socket. Sends "hello" and announces presence. */
-  attach(user: User, socket: WebSocket): void {
-    const client: Client = { userId: user.id, socket, alive: true };
+  attach(user: User, socket: WebSocket, sessionId: string | null = null): void {
+    const client: Client = { userId: user.id, sessionId, socket, alive: true };
     let set = this.clients.get(user.id);
     const firstSocket = !set || set.size === 0;
     if (!set) {
@@ -116,6 +124,11 @@ export class RealtimeHub {
           client.socket.terminate();
           continue;
         }
+        // Signed out elsewhere, or the session expired.
+        if (client.sessionId && this.sessionActive && !this.sessionActive(client.sessionId)) {
+          client.socket.close(4001, "Signed out");
+          continue;
+        }
         client.alive = false;
         try {
           client.socket.ping();
@@ -171,6 +184,16 @@ export class RealtimeHub {
   /** Close every socket of a person (signed out, disabled). */
   disconnectUser(userId: string, reason = "Signed out"): void {
     for (const client of this.clients.get(userId) ?? []) client.socket.close(4001, reason);
+  }
+
+  /** Close the sockets opened with one sign-in session (it signed out). */
+  disconnectSession(sessionId: string, reason = "Signed out"): void {
+    for (const set of this.clients.values()) for (const client of set) if (client.sessionId === sessionId) client.socket.close(4001, reason);
+  }
+
+  /** Close a person's sockets except those of one session (e.g. "sign out other devices"). */
+  disconnectUserExcept(userId: string, keepSessionId: string | null, reason = "Signed out"): void {
+    for (const client of this.clients.get(userId) ?? []) if (!keepSessionId || client.sessionId !== keepSessionId) client.socket.close(4001, reason);
   }
 
   close(): void {

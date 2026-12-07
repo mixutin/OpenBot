@@ -29,7 +29,7 @@ export function realtimeRoutes(app: FastifyInstance, ctx: ServerContext): void {
     },
     (socket, request) => {
       const user = request.user!;
-      ctx.hub.attach(ctx.users.toDto(user, user), socket);
+      ctx.hub.attach(ctx.users.toDto(user, user), socket, request.sessionId);
     },
   );
 }

@@ -13,6 +13,7 @@ import type { ServerContext } from "../context.js";
 import { forbidden, notFound, unauthorized } from "../lib/errors.js";
 import type { Logger } from "../lib/logger.js";
 import { parse } from "../http/validate.js";
+import type { DesktopTarget } from "./docker.js";
 
 const params = z.object({ id: z.string().min(1).max(64) });
 const query = z.object({ control: z.enum(["0", "1", "true", "false"]).optional() });
@@ -36,7 +37,7 @@ function originAllowed(ctx: ServerContext, origin: string | undefined, host: str
 
 export interface DesktopDeps {
   log: Logger;
-  target: (agent: Agent) => Promise<{ host: string; port: number } | null>;
+  target: (agent: Agent) => Promise<DesktopTarget | null>;
 }
 
 export function desktopRoutes(app: FastifyInstance, ctx: ServerContext, deps: DesktopDeps): void {
@@ -62,7 +63,7 @@ export function desktopRoutes(app: FastifyInstance, ctx: ServerContext, deps: De
       const agent = ctx.agents.get(id)!;
       const mode = control === "1" || control === "true" ? "control" : "view";
 
-      let target: { host: string; port: number } | null = null;
+      let target: DesktopTarget | null = null;
       try {
         target = await deps.target(agent);
       } catch (err) {
@@ -74,7 +75,12 @@ export function desktopRoutes(app: FastifyInstance, ctx: ServerContext, deps: De
       }
       deps.log.info(`${user.handle} opened the desktop of @${agent.handle} (${mode}).`);
 
-      const upstream = new WebSocket(`ws://${target.host}:${target.port}/websockify`, { perMessageDeflate: false, handshakeTimeout: 10_000 });
+      // The container's websockify asks for the agent's desktop password (Basic auth); the browser never sees it.
+      const upstream = new WebSocket(`ws://${target.host}:${target.port}/websockify`, {
+        perMessageDeflate: false,
+        handshakeTimeout: 10_000,
+        headers: target.headers,
+      });
       const pending: Array<{ data: WebSocket.RawData; binary: boolean }> = [];
       let closed = false;
       const closeBoth = (code = 1000, reason = "") => {

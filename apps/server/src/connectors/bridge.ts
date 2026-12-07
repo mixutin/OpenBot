@@ -166,7 +166,13 @@ export class ConnectorBridge {
           log.debug("Could not fetch history:", (err as Error).message);
         }
       }
-      const prompt = buildUserPrompt({ ...msg, text }, { history, now: new Date(this.now()) });
+      // With an allowlist, people outside it can't steer the agent through
+      // history or the message being replied to either.
+      const allowed = config.allowedUserIds?.length ? new Set(config.allowedUserIds) : null;
+      const trusted = (m: ContextMessage) => !allowed || m.fromBot === true || allowed.has(m.author.id);
+      history = history.filter(trusted);
+      const replyTo = msg.replyTo && trusted(msg.replyTo) ? msg.replyTo : undefined;
+      const prompt = buildUserPrompt({ ...msg, text, replyTo }, { history, now: new Date(this.now()) });
       const result = await runner.runExternal({
         agentId,
         conversationKey: key,

@@ -107,7 +107,7 @@ function SudoSection() {
         )}
       </div>
       <p className="dialog-section-sub">
-        Stored encrypted on this computer and only used by AI employees you gave full access and sudo; it's never sent to Claude.
+        Stored encrypted on this computer and only released to AI employees you gave full access and sudo, for their runs you started.
       </p>
       <Field label={status.set ? "Replace password" : "Password"}>
         {(p) => (

@@ -57,6 +57,7 @@ export function userRoutes(app: FastifyInstance, ctx: ServerContext): void {
       ctx.users.setPasswordHash(me.id, await hashPassword(body.newPassword));
       // Sign out other devices; keep this session.
       ctx.db.run("DELETE FROM auth_sessions WHERE user_id = ? AND id != ?", me.id, request.sessionId ?? "");
+      ctx.hub.disconnectUserExcept(me.id, request.sessionId);
     }
     const updated = ctx.users.update(me.id, {
       name: body.name,

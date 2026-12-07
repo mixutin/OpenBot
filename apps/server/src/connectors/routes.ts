@@ -1,4 +1,4 @@
-/** Connector routes: an agent's Discord/Telegram/Slack bots. Only the agent's owner or an admin manages them. */
+/** Connector routes: an agent's Discord/Telegram/Slack bots. Only the agent's owner, or an admin for a workspace agent, manages them. */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireUser } from "../auth/guards.js";
@@ -17,8 +17,10 @@ export function connectorRoutes(app: FastifyInstance, ctx: ServerContext, servic
     const user = requireUser(request);
     const { id, connectorId } = parse(params, request.params);
     const agent = ctx.agents.get(id);
-    if (!agent || (!ctx.agents.isVisibleTo(agent, user.id) && !isAdmin(user))) throw notFound("Agent not found.");
-    if (agent.ownerId !== user.id && !isAdmin(user)) {
+    // Same rule as the agent routes: private agents are hidden from everyone but their owner,
+    // and admins manage only workspace agents.
+    if (!agent || !ctx.agents.isVisibleTo(agent, user.id)) throw notFound("Agent not found.");
+    if (agent.ownerId !== user.id && !(isAdmin(user) && agent.visibility === "workspace")) {
       throw forbidden("Only the agent's owner or a workspace admin can manage its connectors.");
     }
     return { agent, connectorId: connectorId ?? "" };

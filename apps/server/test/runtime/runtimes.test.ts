@@ -143,19 +143,38 @@ describe("LocalRuntime", () => {
     assert.equal(launch.env.ANTHROPIC_BASE_URL, "http://127.0.0.1:7777/llm");
     assert.deepEqual(tokens.lookup(launch.env.ANTHROPIC_AUTH_TOKEN), { agentId: "AGENT1", userId: "U1", runId: "R1" });
     assert.equal(launch.env.SUDO_ASKPASS, undefined);
-    const sandbox = launch.sandbox as { enabled: boolean; failIfUnavailable: boolean; filesystem: { allowWrite: string[]; denyRead: string[] } };
+    const sandbox = launch.sandbox as {
+      enabled: boolean;
+      failIfUnavailable: boolean;
+      filesystem: { allowWrite: string[]; denyRead: string[]; allowRead: string[] };
+    };
     assert.equal(sandbox.enabled, true);
     assert.equal(sandbox.failIfUnavailable, true);
     assert.deepEqual(sandbox.filesystem.allowWrite, [work]);
+    // The whole home folder is closed (browser and app profiles, config files, credentials);
+    // only the agent's folder and toolchain folders are re-opened.
     assert.ok(sandbox.filesystem.denyRead.includes(dataDir));
-    assert.ok(sandbox.filesystem.denyRead.includes(path.join("/home/me", ".ssh")));
+    assert.ok(sandbox.filesystem.denyRead.includes("/home/me"));
+    assert.equal(sandbox.filesystem.allowRead[0], work);
+    assert.ok(sandbox.filesystem.allowRead.includes(path.join("/home/me", ".cargo")));
+    for (const p of sandbox.filesystem.allowRead.slice(1)) {
+      assert.ok(!/\.config|\.mozilla|\.ssh|Library|\.local[\\/]share/.test(p), p);
+      assert.ok(!dataDir.startsWith(p + path.sep), `${p} would re-open OpenBot's data`);
+    }
     assert.match(launch.describe, /sandbox/);
 
-    launch.spawn({ command: "/whatever", args: ["--print"], env: { PATH: "/usr/bin", ANTHROPIC_API_KEY: REAL_KEY }, signal: new AbortController().signal });
+    launch.spawn({
+      command: "/whatever",
+      args: ["--print"],
+      env: { PATH: "/usr/bin", ANTHROPIC_API_KEY: REAL_KEY, GITHUB_TOKEN: "ghp_secret", CLAUDE_CODE_ENTRYPOINT: "sdk-ts" },
+      signal: new AbortController().signal,
+    });
     const call = spawn.calls[0]!;
     assert.equal(call.file, "/opt/claude/claude");
     assert.deepEqual(call.args, ["--print"]);
     assert.equal(call.opts.env!.ANTHROPIC_API_KEY, undefined);
+    assert.equal(call.opts.env!.GITHUB_TOKEN, undefined, "sandboxed agents only get basic variables");
+    assert.equal(call.opts.env!.CLAUDE_CODE_ENTRYPOINT, "sdk-ts");
     assert.equal(call.opts.env!.PATH, "/usr/bin");
     assert.equal(call.opts.env!.ANTHROPIC_AUTH_TOKEN, launch.env.ANTHROPIC_AUTH_TOKEN);
     assert.ok(!JSON.stringify(call.opts.env).includes(REAL_KEY));
@@ -189,6 +208,16 @@ describe("LocalRuntime", () => {
     assert.match(launch.describe, /sudo -A/);
     assert.ok(!Object.values(launch.env).some((v) => /password/i.test(v)));
 
+    for (const req of [
+      { userId: null, runId: "R4" },
+      { userId: "U1", runId: "R5", surface: "external" as const },
+    ]) {
+      const outside = await rt.launch({ agent: agent({ caps: { fullAccess: true, sudo: true } }), ...req }, () => []);
+      assert.equal(outside.env.SUDO_ASKPASS, undefined, "no sudo for outside chats and phone calls");
+      assert.equal(outside.env.OPENBOT_SUDO_TOKEN, undefined);
+      assert.match(outside.describe, /isn't available in outside chats/);
+    }
+
     const noPassword = await local({ sudo: false }).rt.launch({ agent: agent({ caps: { fullAccess: true, sudo: true } }), userId: "U1", runId: "R3" }, () => []);
     assert.equal(noPassword.env.SUDO_ASKPASS, undefined);
     assert.match(noPassword.describe, /hasn't stored a sudo password/);
@@ -210,19 +239,19 @@ function fakeDocker() {
   const containers = new Map<string, { opts: Docker.ContainerCreateOptions; running: boolean }>();
   const volumes = new Set<string>();
   const notFound = () => Object.assign(new Error("no such object"), { statusCode: 404 });
-  let network = false;
+  let network: Record<string, unknown> | null = null;
   const docker = {
     ping: async () => "OK",
     info: async () => ({ OperatingSystem: "Ubuntu 24.04" }),
     getNetwork: () => ({
       inspect: async () => {
         if (!network) throw notFound();
-        return { IPAM: { Config: [{ Gateway: "127.0.0.1" }] } };
+        return { IPAM: { Config: [{ Gateway: "127.0.0.1" }] }, Options: network.Options };
       },
       connect: async () => undefined,
     }),
-    createNetwork: async () => {
-      network = true;
+    createNetwork: async (opts: Record<string, unknown>) => {
+      network = opts;
     },
     getImage: () => ({ inspect: async () => ({}) }),
     createVolume: async ({ Name }: { Name: string }) => volumes.add(Name),
@@ -257,7 +286,7 @@ function fakeDocker() {
     }),
     modem: { demuxStream: () => undefined, followProgress: () => undefined },
   };
-  return { docker: docker as unknown as Docker, containers, volumes };
+  return { docker: docker as unknown as Docker, containers, volumes, network: () => network };
 }
 
 describe("DockerRuntime", () => {
@@ -300,6 +329,7 @@ describe("DockerRuntime", () => {
       connect: async () => fake.docker,
       insideContainer: false,
       platform: "linux",
+      desktopPassword: (id) => `pw-${id}`,
     });
     const a = agent({ runtime: "docker", caps: { desktop: true } });
     assert.equal((await rt.info(a)).state, "missing");
@@ -324,7 +354,14 @@ describe("DockerRuntime", () => {
     assert.deepEqual(hc.ExtraHosts, ["host.docker.internal:127.0.0.1"]);
     assert.ok(fake.volumes.has("openbot-agent-agent1-home"));
 
-    assert.deepEqual(await rt.desktopTarget(a), { host: "127.0.0.1", port: 49999 });
+    // Agents can't reach each other's containers, and the desktop needs the agent's own password.
+    assert.deepEqual(fake.network()!.Options, { "com.docker.network.bridge.enable_icc": "false" });
+    assert.ok(created.Env!.includes("NOVNC_PASSWORD=pw-AGENT1"));
+    assert.deepEqual(await rt.desktopTarget(a), {
+      host: "127.0.0.1",
+      port: 49999,
+      headers: { authorization: `Basic ${Buffer.from("openbot:pw-AGENT1").toString("base64")}` },
+    });
 
     const launch = await rt.launch({ agent: a, userId: "U", runId: "R" }, () => []);
     assert.equal(launch.executable, "claude");
@@ -339,6 +376,7 @@ describe("DockerRuntime", () => {
     const noDesktop = agent({ runtime: "docker", caps: { desktop: false } });
     await rt.ensure(noDesktop);
     assert.deepEqual(fake.containers.get("openbot-agent-agent1")!.opts.HostConfig!.PortBindings, {});
+    assert.ok(!fake.containers.get("openbot-agent-agent1")!.opts.Env!.some((e) => e.startsWith("NOVNC_PASSWORD=")));
     assert.equal(await rt.desktopTarget(noDesktop), null);
 
     assert.equal((await rt.stop(noDesktop)).state, "stopped");

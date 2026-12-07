@@ -10,7 +10,10 @@
  *   no Docker socket, no host folders. The root filesystem stays writable:
  *   the desktop writes outside /home and /tmp (X11, dbus, Firefox).
  * - noVNC (port 6080) is published on 127.0.0.1 only, on a random port; the
- *   server proxies it to signed-in people.
+ *   server proxies it to signed-in people. websockify asks for a per-agent
+ *   password (derived from the server secret), so other agent containers on
+ *   the network can't open the desktop; the network also has inter-container
+ *   traffic turned off unless the server itself runs in a container on it.
  * - Claude Code runs inside with `docker exec` (see docker-process.ts) and
  *   reaches the server's LLM proxy at host.docker.internal.
  */
@@ -47,6 +50,16 @@ const LABEL_DESKTOP = "openbot.desktop";
 const DETECT_TIMEOUT_MS = 3000;
 const RECHECK_INTERVAL_MS = 10_000;
 
+/** websockify's Basic auth user for the per-agent desktop password. */
+export const DESKTOP_USER = "openbot";
+
+/** Where the server opens an agent's noVNC websocket, and the headers it sends. */
+export interface DesktopTarget {
+  host: string;
+  port: number;
+  headers?: Record<string, string>;
+}
+
 /** How agent containers reach this server. */
 export interface ServerAccess {
   /** ANTHROPIC_BASE_URL for Claude Code in the container. */
@@ -70,6 +83,10 @@ export interface DockerRuntimeOptions {
   connect?: () => Promise<Docker | null>;
   /** The server itself runs in a container (default: /.dockerenv exists). */
   insideContainer?: boolean;
+  /** The agents' network subnets, whenever they are learned (an empty list: no such network yet, or no Docker). */
+  onAgentNetworks?: (subnets: string[]) => void;
+  /** Per-agent desktop (noVNC) password, stable across restarts. Unset: no password (tests). */
+  desktopPassword?: (agentId: string) => string;
   platform?: NodeJS.Platform;
 }
 
@@ -120,6 +137,10 @@ async function connectDefault(): Promise<Docker | null> {
   return null;
 }
 
+function subnetsOf(net: Docker.NetworkInspectInfo | null): string[] {
+  return (net?.IPAM?.Config ?? []).map((c) => c.Subnet).filter((s): s is string => Boolean(s));
+}
+
 function isLoopback(host: string): boolean {
   return host === "localhost" || host === "::1" || host.startsWith("127.");
 }
@@ -164,6 +185,10 @@ export class DockerRuntime {
         if (docker) {
           const info = (await withTimeout(docker.info(), DETECT_TIMEOUT_MS).catch(() => null)) as { OperatingSystem?: string } | null;
           this.dockerDesktop = /docker desktop/i.test(info?.OperatingSystem ?? "");
+          const net = (await withTimeout(docker.getNetwork(AGENT_NETWORK).inspect(), DETECT_TIMEOUT_MS).catch(() => null)) as Docker.NetworkInspectInfo | null;
+          this.opts.onAgentNetworks?.(subnetsOf(net));
+        } else {
+          this.opts.onAgentNetworks?.([]);
         }
       } catch {
         docker = null;
@@ -213,11 +238,26 @@ export class DockerRuntime {
       } catch (err) {
         if (statusOf(err) !== 404) throw err;
         try {
-          await docker.createNetwork({ Name: AGENT_NETWORK, Driver: "bridge", CheckDuplicate: true, Labels: { "openbot.network": "agents" } });
+          await docker.createNetwork({
+            Name: AGENT_NETWORK,
+            Driver: "bridge",
+            CheckDuplicate: true,
+            Labels: { "openbot.network": "agents" },
+            // Agents can't reach each other. A server running in a container joins this network
+            // and must reach the agents (and they its LLM relay), so it keeps the default there.
+            Options: this.insideContainer ? {} : { "com.docker.network.bridge.enable_icc": "false" },
+          });
         } catch (createErr) {
           if (statusOf(createErr) !== 409) throw createErr;
         }
         info = await net.inspect();
+      }
+      this.opts.onAgentNetworks?.(subnetsOf(info));
+      if (!this.insideContainer && info.Options?.["com.docker.network.bridge.enable_icc"] !== "false") {
+        this.opts.log.warn(
+          `The ${AGENT_NETWORK} Docker network lets containers talk to each other (it was created by an older version). ` +
+            `Remove it (stop the agent containers, then \`docker network rm ${AGENT_NETWORK}\`) so OpenBot recreates it isolated.`,
+        );
       }
       return { gateway: info.IPAM?.Config?.[0]?.Gateway ?? null };
     })().catch((err) => {
@@ -333,14 +373,16 @@ export class DockerRuntime {
   private containerSpec(agent: Agent, access: ServerAccess): { hash: string; options: Docker.ContainerCreateOptions } {
     const s = this.opts.settings;
     const desktop = this.desktopEnabled(agent);
-    const config = { image: s.image, desktop, memoryMb: s.memoryMb, cpus: s.cpus, pids: s.pidsLimit, shm: s.shmMb, hosts: access.extraHosts, v: 1 };
+    const password = desktop ? this.opts.desktopPassword?.(agent.id) : undefined;
+    // v2: the desktop password; older containers are recreated (the volume stays).
+    const config = { image: s.image, desktop, memoryMb: s.memoryMb, cpus: s.cpus, pids: s.pidsLimit, shm: s.shmMb, hosts: access.extraHosts, auth: Boolean(password), v: 2 };
     const hash = createHash("sha256").update(JSON.stringify(config)).digest("hex").slice(0, 16);
     const options: Docker.ContainerCreateOptions = {
       name: containerName(agent.id),
       Image: s.image,
       Hostname: agent.handle.replace(/[^a-z0-9-]/g, "-").slice(0, 63) || "agent",
       Labels: { [LABEL_AGENT]: agent.id, [LABEL_CONFIG]: hash, [LABEL_DESKTOP]: desktop ? "1" : "0" },
-      Env: [`DESKTOP=${desktop ? 1 : 0}`, `SCREEN_WIDTH=${SCREEN.width}`, `SCREEN_HEIGHT=${SCREEN.height}`],
+      Env: [`DESKTOP=${desktop ? 1 : 0}`, `SCREEN_WIDTH=${SCREEN.width}`, `SCREEN_HEIGHT=${SCREEN.height}`, ...(password ? [`NOVNC_PASSWORD=${password}`] : [])],
       User: CONTAINER_USER,
       WorkingDir: CONTAINER_WORKDIR,
       ExposedPorts: desktop ? { [`${NOVNC_PORT}/tcp`]: {} } : {},
@@ -531,17 +573,19 @@ export class DockerRuntime {
   }
 
   /** Where the server can open the agent's noVNC websocket, if its desktop runs. */
-  async desktopTarget(agent: Agent): Promise<{ host: string; port: number } | null> {
+  async desktopTarget(agent: Agent): Promise<DesktopTarget | null> {
     if (!this.desktopEnabled(agent) || !(await this.detect())) return null;
     const c = await this.inspect(this.docker!, agent.id).catch(() => null);
     if (!c?.State.Running || c.Config?.Labels?.[LABEL_DESKTOP] !== "1") return null;
+    const password = this.opts.desktopPassword?.(agent.id);
+    const headers = password ? { authorization: `Basic ${Buffer.from(`${DESKTOP_USER}:${password}`).toString("base64")}` } : undefined;
     if (this.insideContainer) {
       const ip = c.NetworkSettings?.Networks?.[AGENT_NETWORK]?.IPAddress;
-      if (ip) return { host: ip, port: NOVNC_PORT };
+      if (ip) return { host: ip, port: NOVNC_PORT, headers };
     }
     const binding = c.NetworkSettings?.Ports?.[`${NOVNC_PORT}/tcp`]?.find((b) => b.HostIp === "127.0.0.1") ?? c.NetworkSettings?.Ports?.[`${NOVNC_PORT}/tcp`]?.[0];
     const port = Number(binding?.HostPort);
-    return port ? { host: "127.0.0.1", port } : null;
+    return port ? { host: "127.0.0.1", port, headers } : null;
   }
 
   /** Server shutdown: in individual mode, stop the containers this server started. */

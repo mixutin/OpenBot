@@ -54,10 +54,16 @@ describe("connector routes and manager", () => {
     assert.equal((await s.api("GET", "/api/agents/NOPE/connectors", { cookie: owner.cookie })).status, 404);
   });
 
-  test("private agents are invisible to other members", async () => {
+  test("private agents are invisible to everyone but their owner, admins included", async () => {
     const priv = s.context.agents.create({ name: "Secret", ownerId: member.id, visibility: "private" });
-    assert.equal((await s.api("GET", `/api/agents/${priv.id}/connectors`, { cookie: other.cookie })).status, 404);
-    assert.equal((await s.api("GET", `/api/agents/${priv.id}/connectors`, { cookie: admin.cookie })).status, 200);
+    const privUrl = `/api/agents/${priv.id}/connectors`;
+    assert.equal((await s.api("GET", privUrl, { cookie: other.cookie })).status, 404);
+    for (const who of [admin, owner]) {
+      assert.equal((await s.api("GET", privUrl, { cookie: who.cookie })).status, 404);
+      assert.equal((await s.api("POST", privUrl, { cookie: who.cookie, body: { platform: "discord", secrets: { token: DISCORD_TOKEN } } })).status, 404);
+    }
+    assert.equal(service.list(priv.id).length, 0);
+    assert.equal((await s.api("GET", privUrl, { cookie: member.cookie })).status, 200);
   });
 
   let connectorId: string;

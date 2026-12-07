@@ -2,7 +2,7 @@
 import type { Agent, RuntimeInfo } from "@openbot/shared";
 import type { ClaudeLaunch, LaunchRequest, RuntimeManager } from "../agents/contracts.js";
 import type { Logger } from "../lib/logger.js";
-import type { DockerRuntime } from "./docker.js";
+import type { DesktopTarget, DockerRuntime } from "./docker.js";
 import { RuntimeError } from "./info.js";
 import type { LocalRuntime } from "./local.js";
 
@@ -57,7 +57,7 @@ export class Runtimes implements RuntimeManager {
   }
 
   /** Where the server can reach the agent's noVNC websocket (Docker desktops only). */
-  desktopTarget(agent: Agent): Promise<{ host: string; port: number } | null> {
+  desktopTarget(agent: Agent): Promise<DesktopTarget | null> {
     return agent.runtime === "docker" ? this.docker.desktopTarget(agent) : Promise.resolve(null);
   }
 

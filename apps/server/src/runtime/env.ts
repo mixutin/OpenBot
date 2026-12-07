@@ -68,6 +68,29 @@ export function localProcessEnv(
   return { ...scrubEnv(base, secrets), ...scrubEnv(spawnEnv, secrets), ...launchEnv };
 }
 
+/** Host variables a sandboxed agent gets: the basics a shell and toolchains need, no tokens. */
+const SANDBOX_BASE = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_\w+|TERM|COLORTERM|TMPDIR|TZ|XDG_RUNTIME_DIR|SSL_CERT_FILE|SSL_CERT_DIR)$/;
+
+/**
+ * Environment for a sandboxed Claude Code process on the host: an allowlist of the
+ * host environment (no GITHUB_TOKEN, AWS keys, ...), safe SDK variables, then the launch's.
+ */
+export function sandboxedProcessEnv(
+  spawnEnv: Env,
+  launchEnv: Record<string, string>,
+  secretValues: Iterable<string | undefined> = [],
+  base: Env = process.env,
+): Record<string, string> {
+  const secrets = [...secretValues];
+  const pick = (source: Env, allowed: (name: string) => boolean) => {
+    const out: Record<string, string> = {};
+    for (const [name, value] of Object.entries(scrubEnv(source, secrets))) if (allowed(name)) out[name] = value;
+    return out;
+  };
+  const basics = (name: string) => SANDBOX_BASE.test(name);
+  return { ...pick(base, basics), ...pick(spawnEnv, (n) => basics(n) || CONTAINER_ALLOWED.test(n)), ...launchEnv };
+}
+
 /** Environment for a Claude Code process in a container: only safe SDK variables, then the launch's. */
 export function containerProcessEnv(
   spawnEnv: Env,

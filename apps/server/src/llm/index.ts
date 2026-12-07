@@ -35,6 +35,11 @@ export function setupLlm(ctx: ServerContext, app: FastifyInstance): LlmService {
     tokens,
     apiKey: () => ctx.settings.anthropicApiKey(),
     upstream: () => ctx.config.anthropicBaseUrl || DEFAULT_UPSTREAM,
+    // The admin's per-reply limit (agents/runner.ts MAX_BUDGET_SETTING), enforced here too.
+    runBudgetUsd: () => {
+      const v = ctx.settings.getValue<number | null>("agentMaxBudgetUsd", null);
+      return typeof v === "number" && v > 0 ? v : null;
+    },
     onUsage: (who, usage, cost) =>
       log.debug(`agent ${who.agentId} run ${who.runId}: ${usage.model} in=${usage.inputTokens} out=${usage.outputTokens} ~$${cost}`),
   });

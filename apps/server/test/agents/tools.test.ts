@@ -60,11 +60,13 @@ describe("openbot tools", () => {
     return Object.fromEntries(buildOpenbotTools(tc).map((t) => [t.name, t]));
   };
 
-  test("workspace runs get the chat tools; external runs only safe ones", () => {
+  test("workspace runs get the chat tools; phone calls only safe ones; outside chats none", () => {
     assert.deepEqual(Object.keys(tools()).sort(), ["call_member", "list_members", "read_history", "request_approval", "send_message"]);
     assert.deepEqual(Object.keys(tools({ channelId: null })).sort(), ["call_member", "list_members"]);
     const noPhone = { ...agent, capabilities: { ...agent.capabilities, phone: false } as AgentCapabilities };
     assert.deepEqual(Object.keys(tools({ channelId: null, agent: noPhone })), ["list_members"]);
+    // Strangers in a Discord/Telegram/Slack chat can't list the members or have them phoned.
+    assert.deepEqual(Object.keys(tools({ channelId: null, userId: null, outsideChat: true })), []);
   });
 
   test("send_message posts to the conversation", async () => {

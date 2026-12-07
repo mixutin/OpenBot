@@ -48,6 +48,8 @@ export const PATHS = {
 const TOKEN_TTL_MS = 2 * 60_000;
 /** Forget calls that never reported back (no status callback, no socket). */
 const STALE_CALL_MS = 3 * 60 * 60_000;
+/** Most outbound calls the whole workspace places per hour (toll-fraud guard on top of the per-agent and per-person limits). */
+const MAX_WORKSPACE_CALLS_PER_HOUR = 60;
 
 export interface PhoneServiceOptions {
   fetch?: FetchLike;
@@ -73,6 +75,12 @@ interface LiveCall {
   token?: { value: string; expiresAt: number; used: boolean };
   socket?: WebSocket;
   run?: { controller: AbortController; entry: TranscriptEntry };
+  /**
+   * We know who is on the line: outbound calls (we dialled the member's number) and inbound
+   * calls whose caller ID the carrier verified (STIR/SHAKEN "A"). Unverified inbound callers
+   * talk to the agent without tools.
+   */
+  verified: boolean;
   /** Agent replies completed so far; until the first one, each turn carries the call's context. */
   turns: number;
   /** A relay socket has connected at least once. */
@@ -223,6 +231,13 @@ export class PhoneServiceImpl implements PhoneService {
     if (this.calls.countRecentOutbound(agent.id, hourAgo) >= options.maxCallsPerAgentPerHour) {
       throw tooManyRequests(`${agent.name} has placed too many calls in the last hour. Try again later.`, "too_many_calls");
     }
+    // Also per person and for the whole workspace, so many agents can't add up to many calls to one number.
+    if (this.calls.countRecentOutboundToUser(user.id, hourAgo) >= options.maxCallsPerAgentPerHour) {
+      throw tooManyRequests(`${user.name} has been called too many times in the last hour. Try again later.`, "too_many_calls");
+    }
+    if (this.calls.countRecent("outbound", hourAgo) >= MAX_WORKSPACE_CALLS_PER_HOUR) {
+      throw tooManyRequests("This workspace has placed too many calls in the last hour. Try again later.", "too_many_calls");
+    }
 
     const row = this.calls.create({ agentId: agent.id, userId: user.id, direction: "outbound", number: user.phone, reason });
     const live = this.track({
@@ -232,6 +247,7 @@ export class PhoneServiceImpl implements PhoneService {
       personName: user.name,
       number: user.phone,
       direction: "outbound",
+      verified: true,
       reason,
       context: req.context?.trim() || undefined,
       channelId: req.channelId,
@@ -315,15 +331,24 @@ export class PhoneServiceImpl implements PhoneService {
 
   private handleInbound(params: Record<string, string>, options: PhoneOptions): WebhookResult {
     const from = (params.From ?? "").trim();
-    const user = from
-      ? this.ctx.db.get<{ id: string; name: string }>("SELECT id, name FROM users WHERE phone = ? AND disabled_at IS NULL", from)
-      : undefined;
+    // Caller ID is only a hint: a number on two profiles identifies nobody.
+    const matches = from
+      ? this.ctx.db.all<{ id: string; name: string }>("SELECT id, name FROM users WHERE phone = ? AND disabled_at IS NULL LIMIT 2", from)
+      : [];
+    const user = matches.length === 1 ? matches[0] : undefined;
     const agent = options.inboundAgentId ? this.ctx.agents.get(options.inboundAgentId) : undefined;
     if (!user || !agent || !this.ctx.agents.isVisibleTo(agent, user.id)) {
       this.log.info(user ? "Inbound call turned away: no agent answers the number (set phone.inboundAgentId)." : "Inbound call from an unknown number turned away.");
       return { status: 200, twiml: rejectInboundTwiml() };
     }
     const existing = params.CallSid ? this.calls.getByProviderId(params.CallSid) : undefined;
+    const hourAgo = new Date(Date.now() - 60 * 60_000).toISOString();
+    if (!existing && this.calls.countRecent("inbound", hourAgo, from) >= options.maxCallsPerAgentPerHour) {
+      this.log.warn("Inbound call turned away: too many calls from this number in the last hour.");
+      return { status: 200, twiml: rejectInboundTwiml() };
+    }
+    // Caller ID can be faked; only the carrier's full attestation (Twilio's StirVerstat) proves the number.
+    const verified = params.StirVerstat === "TN-Validation-Passed-A";
     const live =
       (existing && this.live.get(existing.id)) ??
       (() => {
@@ -337,6 +362,7 @@ export class PhoneServiceImpl implements PhoneService {
           personName: user.name,
           number: from,
           direction: "inbound",
+          verified,
           reason: "",
           language: options.language,
           greeting: inboundGreeting({ language: options.language, personName: user.name, agentName: agent.name, workspaceName: this.ctx.settings.workspaceName() }),
@@ -362,6 +388,8 @@ export class PhoneServiceImpl implements PhoneService {
       personName,
       number: row.number,
       direction: row.direction,
+      // The attestation isn't stored: a restored inbound call counts as unverified.
+      verified: row.direction === "outbound",
       reason: row.reason,
       language,
       greeting:
@@ -533,7 +561,16 @@ export class PhoneServiceImpl implements PhoneService {
     live.run = { controller, entry };
     const prompt =
       live.turns === 0
-        ? firstTurnPrompt({ direction: live.direction, personName: live.personName, language: live.language, greeting: live.greeting, reason: live.reason, context: live.context, said })
+        ? firstTurnPrompt({
+            direction: live.direction,
+            personName: live.personName,
+            verified: live.verified,
+            language: live.language,
+            greeting: live.greeting,
+            reason: live.reason,
+            context: live.context,
+            said,
+          })
         : said;
     const filter = new EndMarkerFilter();
     let spoken = "";
@@ -551,6 +588,8 @@ export class PhoneServiceImpl implements PhoneService {
         author: { platform: "phone", id: live.userId ?? live.number, name: live.personName },
         prompt,
         formatting: SPOKEN_FORMATTING,
+        noTools: !live.verified,
+        source: "phone",
         ...(options.model ? { model: options.model } : {}),
         signal: controller.signal,
         onDelta: (delta) => speak(filter.push(delta)),
@@ -699,6 +738,8 @@ export class PhoneServiceImpl implements PhoneService {
       prompt:
         "The phone call has ended. Write a short summary of it for the workspace chat: what was discussed and anything agreed or left to do. One to three sentences, no greeting.",
       formatting: "chat message: markdown allowed, one to three sentences",
+      noTools: !live.verified,
+      source: "phone",
       signal: AbortSignal.timeout(60_000),
     });
     return stripEndMarker(result.text).text.trim() || null;

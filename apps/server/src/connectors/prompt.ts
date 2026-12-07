@@ -11,6 +11,11 @@ export function clip(text: string, max: number): string {
   return t.length > max ? t.slice(0, max) + " …[cut]" : t;
 }
 
+/** Escape quoted text so it can't close the tags it is fenced in (or open new ones). */
+export function escapeText(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 function attr(value: string): string {
   return value.replace(/[\r\n"<>]/g, " ").slice(0, 80);
 }
@@ -18,7 +23,7 @@ function attr(value: string): string {
 function renderContext(m: ContextMessage, maxChars: number): string {
   const who = m.fromBot ? "you" : attr(m.author.name);
   const when = m.timestamp ? ` time="${m.timestamp.toISOString()}"` : "";
-  return `<message author="${who}"${when}>\n${clip(m.text || "(no text)", maxChars)}\n</message>`;
+  return `<message author="${who}"${when}>\n${escapeText(clip(m.text || "(no text)", maxChars))}\n</message>`;
 }
 
 export interface UserPromptOptions {
@@ -65,6 +70,6 @@ export function buildUserPrompt(msg: IncomingMessage, opts: UserPromptOptions = 
       ? "(The user mentioned you on the message above without a question. Explain it and check whether its claims hold up.)"
       : "(The user mentioned you without saying anything else. Greet them briefly and offer help.)";
   }
-  parts.push(`<user_message author="${attr(msg.author.name)}">\n${clip(text, 8000)}\n</user_message>`);
+  parts.push(`<user_message author="${attr(msg.author.name)}">\n${escapeText(clip(text, 8000))}\n</user_message>`);
   return parts.join("\n\n");
 }

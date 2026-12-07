@@ -13,6 +13,10 @@ export class FakeRuntimes implements RuntimeManager {
   failLaunch: Error | null = null;
   docker = true;
   state: RuntimeInfo["state"] = "stopped";
+  /** Working folder launches report (a real folder for tests of local agents). */
+  cwd = "/home/agent/work";
+  /** Extra variables launches report. */
+  env: Record<string, string> = { HOME: "/home/agent" };
 
   dockerAvailable(): boolean {
     return this.docker;
@@ -42,8 +46,8 @@ export class FakeRuntimes implements RuntimeManager {
       spawn: () => {
         throw new Error("The fake runtime doesn't spawn processes.");
       },
-      cwd: "/home/agent/work",
-      env: { ANTHROPIC_BASE_URL: "http://proxy.test/llm", ANTHROPIC_AUTH_TOKEN: `run-${req.runId}`, ANTHROPIC_API_KEY: "sk-real-test-key" },
+      cwd: this.cwd,
+      env: { ...this.env, ANTHROPIC_BASE_URL: "http://proxy.test/llm", ANTHROPIC_AUTH_TOKEN: `run-${req.runId}`, ANTHROPIC_API_KEY: "sk-real-test-key" },
       mcpServers: { desktop: { type: "stdio", command: "desktop-mcp" } },
       describe: "A test environment.",
       release: () => {

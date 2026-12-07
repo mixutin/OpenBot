@@ -14,14 +14,23 @@ const loginSchema = z.object({
 });
 
 export function authRoutes(app: FastifyInstance, ctx: ServerContext): void {
+  // Checked in this order, all before the (deliberately slow) password check:
+  // one address can't flood sign-ins, one account can't be guessed from many
+  // addresses, and one address gets 10 tries per account.
+  const perIp = new RateLimiter(30, 60 * 1000);
+  const perAccount = new RateLimiter(30, 15 * 60 * 1000);
   const limiter = new RateLimiter(10, 15 * 60 * 1000);
   // Compared against when the email is unknown, so timing doesn't reveal which emails exist.
   let dummyHash: Promise<string> | undefined;
 
   app.post("/api/auth/login", async (request, reply) => {
     const body = parse(loginSchema, request.body);
-    const key = `${request.ip}|${body.email.toLowerCase()}`;
-    if (!limiter.attempt(key)) {
+    const email = body.email.toLowerCase();
+    const key = `${request.ip}|${email}`;
+    if (!perIp.attempt(request.ip)) {
+      throw tooManyRequests("Too many sign-in attempts from your network. Wait a minute, then try again.");
+    }
+    if (!perAccount.attempt(email) || !limiter.attempt(key)) {
       throw tooManyRequests("Too many sign-in attempts. Wait 15 minutes, then try again.");
     }
     const user = ctx.users.getByEmail(body.email);
@@ -35,7 +44,11 @@ export function authRoutes(app: FastifyInstance, ctx: ServerContext): void {
   });
 
   app.post("/api/auth/logout", async (request, reply) => {
-    if (request.sessionId) ctx.sessions.delete(request.sessionId);
+    if (request.sessionId) {
+      ctx.sessions.delete(request.sessionId);
+      // An open tab of this session must stop receiving events too.
+      ctx.hub.disconnectSession(request.sessionId);
+    }
     clearSessionCookie(ctx, request, reply);
     return OK;
   });

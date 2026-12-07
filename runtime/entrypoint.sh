@@ -2,7 +2,8 @@
 # OpenBot agent runtime entrypoint (POSIX sh).
 #
 # Starts the virtual desktop (dbus, Xvfb on :1, Openbox, panel, desktop icons, x11vnc on
-# localhost:5900, websockify + noVNC on 0.0.0.0:6080), restarts any part that crashes, then
+# localhost:5900, websockify + noVNC on 0.0.0.0:6080, password-protected when NOVNC_PASSWORD
+# is set), restarts any part that crashes, then
 # stays up so the OpenBot server can `docker exec` Claude Code and other commands.
 # Set DESKTOP=0 for a shell-only environment. Logs go to /tmp/openbot-runtime.log.
 #
@@ -190,7 +191,19 @@ start_desktop() {
   supervise panel with_x tint2 -c /opt/openbot/desktop/tint2rc
   supervise desktop-icons with_x pcmanfm --desktop --profile default
   supervise x11vnc run_x11vnc
-  supervise websockify websockify --web /usr/share/novnc "0.0.0.0:$NOVNC_PORT" "localhost:$VNC_PORT"
+  supervise websockify run_websockify
+}
+
+run_websockify() {
+  if [ -n "${NOVNC_PASSWORD:-}" ]; then
+    # The OpenBot server sends this per-agent password (Basic auth) when it relays the desktop,
+    # so other containers on the agents' network can't open it. The web page itself stays open
+    # (the health check loads it); only the VNC websocket needs the password.
+    websockify --web /usr/share/novnc --auth-plugin BasicHTTPAuth --auth-source "openbot:$NOVNC_PASSWORD" \
+      "0.0.0.0:$NOVNC_PORT" "localhost:$VNC_PORT"
+  else
+    websockify --web /usr/share/novnc "0.0.0.0:$NOVNC_PORT" "localhost:$VNC_PORT"
+  fi
 }
 
 # --- Main -----------------------------------------------------------------------------------

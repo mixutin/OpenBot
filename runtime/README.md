@@ -77,7 +77,8 @@ Logs go to `/tmp/openbot-runtime.log` (supervisor messages also go to `docker lo
 | `SCREEN_HEIGHT` | `800` | Screen height in pixels (480 to 4320). |
 | `SCREEN_DEPTH` | `24` | Colour depth, `16` or `24`. |
 | `TZ` | `UTC` | Time zone, for example `Europe/Helsinki`. An unknown name is logged and the desktop uses UTC. |
-| `VNC_PASSWORD` | unset | Optional VNC password (VNC only uses the first 8 characters). Not needed when only the OpenBot server can reach the container, which is the normal setup. Note that processes in the container, including the agent, can read container environment variables. |
+| `NOVNC_PASSWORD` | unset | Password for the noVNC websocket (Basic auth, user `openbot`). The OpenBot server sets a per-agent one and sends it when it relays the desktop, so other containers on the agents' network can't open this desktop. The web page itself is served without it. |
+| `VNC_PASSWORD` | unset | Optional VNC password (VNC only uses the first 8 characters). Note that processes in the container, including the agent, can read container environment variables. |
 | `NOVNC_PORT` | `6080` | Port websockify listens on. Keep the default unless you also change the published port. |
 | `OPENBOT_RUNTIME_LOG` | `/tmp/openbot-runtime.log` | Log file. |
 | `OPENBOT_SCREENSHOT_MAX_SIDE` | `1280` | Longest side of desktop-mcp screenshots. |
@@ -99,7 +100,9 @@ container:
   `--shm-size` (1g recommended; Docker's 64 MB default makes Firefox tabs crash).
 - Port 6080 is only reachable by the server: publish it on loopback (`-p 127.0.0.1::6080`) or
   keep it on an internal Docker network. The server proxies it to the web app behind sign-in
-  (`GET /api/agents/:id/desktop`).
+  (`GET /api/agents/:id/desktop`). Other agent containers can reach the network too, so the server
+  also sets a per-agent `NOVNC_PASSWORD` and, when it runs outside Docker, creates the agents'
+  network with inter-container traffic turned off (`com.docker.network.bridge.enable_icc=false`).
 - The Anthropic API key never enters the container (see below).
 
 A container created the recommended way:
@@ -110,7 +113,7 @@ docker run -d --name openbot-agent-<agentId> \
   --memory 4g --cpus 2 --pids-limit 1024 --shm-size 1g \
   -v openbot-agent-<agentId>-home:/home/agent \
   -p 127.0.0.1::6080 \
-  -e TZ=Europe/Helsinki -e SCREEN_WIDTH=1280 -e SCREEN_HEIGHT=800 \
+  -e TZ=Europe/Helsinki -e SCREEN_WIDTH=1280 -e SCREEN_HEIGHT=800 -e NOVNC_PASSWORD=<per-agent secret> \
   --label openbot.agent=<agentId> \
   openbot/agent-runtime:latest
 ```

@@ -196,6 +196,78 @@ describe("LLM proxy", () => {
   });
 });
 
+describe("LLM proxy limits", () => {
+  // An upstream that holds every request open until the test lets them go.
+  const held: http.ServerResponse[] = [];
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      if (req.headers["x-hold"]) return void held.push(res);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "message", model: "claude-opus-5-5", usage: { input_tokens: 1000, output_tokens: 1000 } }));
+    });
+  });
+  let s: BareServer;
+
+  before(async () => {
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+    s = await startBareServer({
+      listen: true,
+      extensions: [registerLlm],
+      config: { anthropicApiKey: "sk-ant-real", anthropicBaseUrl: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}` },
+    });
+  });
+  after(async () => {
+    for (const res of held.splice(0)) res.destroy();
+    await s.cleanup();
+    await new Promise<void>((r) => upstream.close(() => r()));
+  });
+
+  const send = (token: string, hold = false) =>
+    fetch(`${s.url}/llm/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...(hold ? { "x-hold": "1" } : {}) },
+      body: JSON.stringify({ model: "claude-opus-5-5", stream: false }),
+    });
+
+  test("one run can't hold more than a few upstream requests at once", async () => {
+    const tokens = s.context.llm!.tokens;
+    const greedy = tokens.issue({ agentId: "greedy", userId: null, runId: "greedy-run" });
+    const pending = Array.from({ length: 8 }, () => send(greedy, true));
+    for (let i = 0; i < 100 && held.length < 8; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(held.length, 8);
+    const refused = await send(greedy);
+    assert.equal(refused.status, 429);
+    assert.equal(((await refused.json()) as any).error.type, "rate_limit_error");
+
+    const other = tokens.issue({ agentId: "polite", userId: null, runId: "polite-run" });
+    assert.equal((await send(other)).status, 200, "other agents are not affected");
+
+    for (const res of held.splice(0)) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("{}");
+    }
+    await Promise.all(pending);
+    assert.equal((await send(greedy)).status, 200, "the slots are freed when requests finish");
+  });
+
+  test("a run that spent its budget is refused, whatever the agent does with its token", async () => {
+    s.context.settings.setValue("agentMaxBudgetUsd", 0.01);
+    try {
+      const t = s.context.llm!.tokens.issue({ agentId: "spender", userId: null, runId: "spend-run" });
+      assert.equal((await send(t)).status, 200);
+      assert.ok(s.context.llm!.proxy.spentBy("spend-run") > 0.01);
+      const refused = await send(t);
+      assert.equal(refused.status, 403);
+      assert.match(((await refused.json()) as any).error.message, /spending limit/);
+      const fresh = s.context.llm!.tokens.issue({ agentId: "spender", userId: null, runId: "next-run" });
+      assert.equal((await send(fresh)).status, 200, "the limit is per run");
+    } finally {
+      s.context.settings.setValue("agentMaxBudgetUsd", null);
+    }
+  });
+});
+
 describe("usage parsing", () => {
   test("SSE reader handles split lines, CRLF and multi-line data", () => {
     const events: string[] = [];

@@ -2,12 +2,18 @@
  * Sudo for full-access local agents (individual mode only).
  *
  * The person stores their sudo password once (PUT /api/me/sudo). It is kept
- * AES-256-GCM encrypted in user_secrets and never sent to Claude, put in an
- * environment variable or a command line. Claude Code gets
+ * AES-256-GCM encrypted in user_secrets and never put in an environment
+ * variable or a command line. Claude Code gets
  * SUDO_ASKPASS=<dataDir>/bin/openbot-askpass; when it runs `sudo -A`, the
  * helper asks POST /api/internal/sudo/askpass with the run's token, and the
  * server answers with the password only for a live run of an agent allowed to
- * use sudo, and with policy "ask" only after the person approves.
+ * use sudo that a person started (never outside chats or phone calls), and with
+ * policy "ask" only after the person approves.
+ *
+ * The server can't tell sudo from any other program of the run calling the
+ * helper: an agent that runs the helper itself sees the password (and it then
+ * reaches the model). A full-access agent runs as the person anyway; the
+ * approval card says so instead of promising more.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -180,7 +186,12 @@ export function sudoRoutes(app: FastifyInstance, ctx: ServerContext, deps: SudoR
       deps.log.warn(`Sudo refused for ${label}: the agent isn't allowed to use sudo.`);
       throw forbidden(`${agent.name} isn't allowed to use sudo.`, "sudo_not_allowed");
     }
-    const userId = who.userId ?? agent.ownerId;
+    // Outside chats and phone calls (no person behind the run) never get anyone's password.
+    if (!who.userId) {
+      deps.log.warn(`Sudo refused for ${label}: the run comes from an outside chat or phone call.`);
+      throw forbidden("sudo isn't available in outside chats and phone calls.", "sudo_not_allowed");
+    }
+    const userId = who.userId;
     const stored = deps.store.reveal(userId);
     if (!stored) {
       deps.log.warn(`Sudo refused for ${label}: no sudo password is stored for user ${userId}.`);
@@ -203,7 +214,8 @@ export function sudoRoutes(app: FastifyInstance, ctx: ServerContext, deps: SudoR
           runId: who.runId,
           kind: "sudo",
           title: `${agent.name} wants to run a command as administrator (sudo)`,
-          detail: "Allow to let it use your stored sudo password for this command. The password itself is never shown to the agent's model.",
+          detail:
+            "Allow to release your stored sudo password to the program asking for it in this run. OpenBot can't tell whether sudo or the agent itself asks, so only allow it if you expect an administrator command now.",
           timeoutMs: SUDO_APPROVAL_TIMEOUT_MS,
           signal: abort.signal,
         })

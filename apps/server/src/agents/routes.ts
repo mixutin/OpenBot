@@ -18,6 +18,7 @@ import { OK, parse } from "../http/validate.js";
 import { isAdmin, type UserRow } from "../users/store.js";
 import type { ApprovalService } from "./approvals.js";
 import type { McpStore } from "./mcp.js";
+import type { Orchestrator } from "./orchestrator.js";
 import type { Runner } from "./runner.js";
 
 const capabilitiesSchema = z
@@ -103,9 +104,10 @@ export interface AgentRouteServices {
   mcp: McpStore;
   runner: Runner;
   approvals: ApprovalService;
+  orchestrator: Pick<Orchestrator, "cancelAgent">;
 }
 
-export function agentRoutes(app: FastifyInstance, ctx: ServerContext, { mcp, runner, approvals }: AgentRouteServices): void {
+export function agentRoutes(app: FastifyInstance, ctx: ServerContext, { mcp, runner, approvals, orchestrator }: AgentRouteServices): void {
   const visible = (id: string, me: UserRow): Agent => {
     const agent = ctx.agents.get(id);
     if (!agent || !ctx.agents.isVisibleTo(agent, me.id)) throw notFound("This AI employee doesn't exist or isn't shared with you.", "agent_not_found");
@@ -209,23 +211,27 @@ export function agentRoutes(app: FastifyInstance, ctx: ServerContext, { mcp, run
   app.delete("/api/agents/:id", async (request) => {
     const me = requireUser(request);
     const agent = managed(parse(idParam, request.params).id, me);
-    runner.stopAgent(agent.id);
+    orchestrator.cancelAgent(agent.id);
     approvals.expireForAgent(agent.id);
-    try {
-      await ctx.runtimes.destroy(agent.id);
-    } catch (err) {
-      ctx.log.warn(`Could not remove the environment of @${agent.handle}:`, err);
-    }
-    try {
-      await ctx.connectors?.removeAll(agent.id);
-    } catch (err) {
-      ctx.log.warn(`Could not stop the connectors of @${agent.handle}:`, err);
-    }
     const channelIds = ctx.db
       .all<{ channel_id: string }>("SELECT channel_id FROM channel_members WHERE member_type = 'agent' AND member_id = ?", agent.id)
       .map((r) => r.channel_id);
-    runner.clearSessions(agent.id);
-    ctx.agents.softDelete(agent.id);
+    // No run may start (or recreate the environment) while it is being removed.
+    await runner.hold(agent.id, async () => {
+      ctx.agents.softDelete(agent.id);
+      orchestrator.cancelAgent(agent.id);
+      try {
+        await ctx.runtimes.destroy(agent.id);
+      } catch (err) {
+        ctx.log.warn(`Could not remove the environment of @${agent.handle}:`, err);
+      }
+      try {
+        await ctx.connectors?.removeAll(agent.id);
+      } catch (err) {
+        ctx.log.warn(`Could not stop the connectors of @${agent.handle}:`, err);
+      }
+      runner.clearSessions(agent.id);
+    });
     for (const id of channelIds) {
       const row = ctx.channels.getRow(id);
       if (row) ctx.channels.notifyUpdated(row);
@@ -251,13 +257,14 @@ export function agentRoutes(app: FastifyInstance, ctx: ServerContext, { mcp, run
       notifyStatus({ ...agent, status: "starting" });
       info = await runtimeCall(() => ctx.runtimes.ensure(agent));
     } else {
-      runner.stopAgent(agent.id);
-      if (action === "stop") info = await runtimeCall(() => ctx.runtimes.stop(agent));
-      else {
+      // Queued follow-ups would start the environment again; runs that start meanwhile wait.
+      orchestrator.cancelAgent(agent.id);
+      info = await runner.hold(agent.id, async () => {
+        if (action === "stop") return runtimeCall(() => ctx.runtimes.stop(agent));
         approvals.expireForAgent(agent.id);
         runner.clearSessions(agent.id);
-        info = await runtimeCall(() => ctx.runtimes.reset(agent));
-      }
+        return runtimeCall(() => ctx.runtimes.reset(agent));
+      });
     }
     const status = runner.isRunning(agent.id) ? "working" : info.state === "error" ? "error" : info.state === "running" ? "idle" : "stopped";
     const updated = ctx.agents.update(agent.id, { status });

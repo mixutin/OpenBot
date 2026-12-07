@@ -107,15 +107,20 @@ Channel names (`kind = channel`) are unique.
   memory/CPU/PID limits and no access to the Docker socket.
 - **LocalRuntime, sandboxed** (individual mode without Docker): a folder per agent in the data folder.
   Claude Code runs on the host in that folder with its built-in sandbox where the OS supports it.
-  Tools that would act outside the folder raise an approval card in the chat.
+  Shell commands can't read the home folder (apart from developer tool folders) or OpenBot's data and get only
+  basic environment variables. File tools that would act outside the folder, and anything else not known to
+  stay inside it, raise an approval card in the chat.
 - **LocalRuntime, full access** (individual mode only, opt-in per agent with a clear warning): Claude Code
   runs on the host as the user with no sandbox, so it can do anything the user can. Optional **sudo**:
   the user enters their sudo password in a secure password card in the agent's direct chat (never a
-  chat message, never sent to Claude). It is encrypted at rest (AES-256-GCM, key from the server
-  secret; the OS keychain is used when available). Commands get `SUDO_ASKPASS` pointing to a small
+  chat message, never put in the agent's environment or prompt). It is encrypted at rest (AES-256-GCM,
+  key from the server secret; the OS keychain is used when available). Commands get `SUDO_ASKPASS` pointing to a small
   helper that asks the OpenBot server over an authenticated local channel; the server returns the
-  password only for a live run of that agent and, if the user chose "ask each time", only after the
-  user approves the approval card. Every sudo use appears in the work trail.
+  password only for a live run of that agent started by that person (never for outside chats or phone
+  calls) and, if the user chose "ask each time", only after the user approves the approval card.
+  The server can't tell `sudo -A` from the agent running the helper itself, so an approved (or "auto")
+  release can reach the agent's model; a full-access agent already runs with the user's permissions.
+  Every sudo use appears in the work trail.
 
 ### Connectors (outside chats)
 

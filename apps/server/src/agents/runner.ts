@@ -9,6 +9,7 @@
  *
  * The SDK's query() is injectable so tests can run without Claude Code.
  */
+import path from "node:path";
 import {
   query as sdkQuery,
   type CanUseTool,
@@ -27,6 +28,7 @@ import type { AgentRunner, ClaudeLaunch, ExternalRequest, ExternalResult } from 
 import { buildTurnPrompt, ConversationReader } from "./conversation.js";
 import type { McpStore } from "./mcp.js";
 import { buildSystemPrompt, type SystemPromptInput } from "./prompt.js";
+import { FILE_TOOLS, pathOutside, touchesProtected, type PathOptions } from "./tool-paths.js";
 import { canCall, openbotMcpServer, type ToolContext } from "./tools.js";
 
 /** The subset of the SDK's query() the runner uses. */
@@ -40,6 +42,8 @@ const READ_TOOLS = ["Read", "Glob", "Grep", "TodoWrite"];
 const SHELL_TOOLS = ["Bash", "Edit", "Write", "NotebookEdit"];
 const WEB_TOOLS = ["WebFetch", "WebSearch"];
 const DESKTOP_NAME = /desktop|computer/i;
+/** Tools a sandboxed local agent uses without asking (file tools are checked by path). */
+const SANDBOX_SAFE_TOOLS = new Set(["TodoWrite", ...WEB_TOOLS]);
 
 export const FRIENDLY = {
   noKey: "I can't start working yet: no Anthropic API key is set up. An admin can add one in Settings.",
@@ -86,6 +90,10 @@ interface ExecParams {
   onDelta: (delta: string) => void;
   onActivity: (activity: AgentActivity) => void;
   onPost?: (message: Message) => void;
+  /** No tools at all: built-in, MCP and OpenBot's own. */
+  noTools?: boolean;
+  /** An outside chat (connector): no member directory, no phoning members. */
+  outsideChat?: boolean;
 }
 
 interface ActiveRun {
@@ -158,6 +166,12 @@ export class Runner implements AgentRunner {
   private readonly pending = new Set<Promise<unknown>>();
   private readonly perAgent = new Map<string, number>();
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** Agents whose environment is being deleted or reset: runs wait before launching. */
+  private readonly holds = new Map<string, Promise<void>>();
+  /** Launches in progress per agent, so a hold can wait for them. */
+  private readonly launching = new Map<string, Set<Promise<unknown>>>();
+  /** Bumped by clearSessions, so a run that started before doesn't store its old session. */
+  private readonly generations = new Map<string, number>();
   private readonly query: QueryFn;
   private readonly throttleMs: number;
   readonly reader: ConversationReader;
@@ -188,6 +202,31 @@ export class Runner implements AgentRunner {
 
   stopAgent(agentId: string): void {
     for (const run of this.runs.values()) if (run.agentId === agentId) this.abort(run);
+  }
+
+  /**
+   * Work on an agent's environment (delete, reset, stop) without a run racing it:
+   * stops its runs, waits for launches in progress, and makes runs that start
+   * meanwhile wait until fn is done (they then check that the agent still exists).
+   */
+  async hold<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.holds.get(agentId);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    this.holds.set(agentId, held);
+    try {
+      if (prev) await prev;
+      this.stopAgent(agentId);
+      await Promise.allSettled([...(this.launching.get(agentId) ?? [])]);
+      return await fn();
+    } finally {
+      if (this.holds.get(agentId) === held) this.holds.delete(agentId);
+      release();
+    }
+  }
+
+  private generation(agentId: string): number {
+    return this.generations.get(agentId) ?? 0;
   }
 
   /** Stop the run writing this reply. Returns false if no run is writing it. */
@@ -291,6 +330,7 @@ export class Runner implements AgentRunner {
 
   /** Forget every Claude session of an agent (its environment was reset or changed). */
   clearSessions(agentId: string): void {
+    this.generations.set(agentId, this.generation(agentId) + 1);
     this.ctx.db.run("DELETE FROM agent_conversations WHERE agent_id = ?", agentId);
     this.ctx.db.run("DELETE FROM settings WHERE key LIKE ? ESCAPE '\\'", `agentSession:${agentId.replace(/[%_\\]/g, "\\$&")}:%`);
   }
@@ -322,6 +362,7 @@ export class Runner implements AgentRunner {
     const channel = this.ctx.channels.getRow(req.channelId);
     if (!channel) return null;
     const runId = newId();
+    const generation = this.generation(agent.id);
     const reply = this.ctx.messages.createAgentMessage(channel.id, agent.id, req.threadRootId, "streaming", "", { runId });
     this.ctx.db.run(
       `INSERT INTO agent_runs (id, agent_id, channel_id, thread_root_id, trigger_message_id, reply_message_id, status, started_at)
@@ -439,7 +480,7 @@ export class Runner implements AgentRunner {
       result.error ?? null,
       runId,
     );
-    if (!result.notStarted && result.sessionId && this.ctx.agents.get(agent.id)) {
+    if (!result.notStarted && result.sessionId && this.ctx.agents.get(agent.id) && this.generation(agent.id) === generation) {
       this.saveSession(agent.id, channel.id, req.threadRootId, result.sessionId);
     }
     this.bump(agent.id, -1);
@@ -457,6 +498,7 @@ export class Runner implements AgentRunner {
 
   private async externalRun(agent: Agent, req: ExternalRequest): Promise<ExternalResult> {
     const runId = newId();
+    const generation = this.generation(agent.id);
     const controller = new AbortController();
     const onAbort = () => controller.abort();
     if (req.signal?.aborted) controller.abort();
@@ -497,6 +539,8 @@ export class Runner implements AgentRunner {
         surface: { kind: "external", platform: req.author.platform, formatting: req.formatting },
         channelId: null,
         threadRootId: null,
+        noTools: req.noTools,
+        outsideChat: req.source !== "phone",
         onDelta: (delta) => {
           run.text += delta;
           req.onDelta?.(delta);
@@ -526,7 +570,9 @@ export class Runner implements AgentRunner {
       result.error ?? null,
       runId,
     );
-    if (!result.notStarted && result.sessionId && this.ctx.agents.get(agent.id)) this.ctx.settings.setValue(key, result.sessionId);
+    if (!result.notStarted && result.sessionId && this.ctx.agents.get(agent.id) && this.generation(agent.id) === generation) {
+      this.ctx.settings.setValue(key, result.sessionId);
+    }
     const text = result.text.trim() || (status === "error" ? (result.error ?? FRIENDLY.generic()) : "");
     return { text, costUsd: result.costUsd };
   }
@@ -543,6 +589,32 @@ export class Runner implements AgentRunner {
     return null;
   }
 
+  /**
+   * For a sandboxed local agent: why this tool call needs a person's approval, or null.
+   * Deny by default: only file tools inside the agent's folder, sandboxed shell commands,
+   * the web tools, MCP tools and the to-do list go ahead on their own.
+   */
+  private sandboxAsk(
+    toolName: string,
+    input: Record<string, unknown>,
+    blockedPath: string | undefined,
+    workDir: string,
+    pathOpts: PathOptions,
+  ): { title: string; detail: string } | null {
+    const label = describeToolUse(toolName, input).label;
+    if (blockedPath) return { title: `${label} (outside its folder: ${blockedPath})`, detail: blockedPath };
+    if (FILE_TOOLS.has(toolName)) {
+      const outside = pathOutside(toolName, input, workDir, pathOpts);
+      return outside ? { title: `${label} (outside its folder: ${outside})`, detail: outside } : null;
+    }
+    if (toolName === "Bash") {
+      return input.dangerouslyDisableSandbox ? { title: `${label} (without the sandbox)`, detail: "" } : null;
+    }
+    if (SANDBOX_SAFE_TOOLS.has(toolName) || toolName.startsWith("mcp__")) return null;
+    const host = typeof input.host === "string" ? input.host : "";
+    return { title: host ? `${toolName}: ${host}` : toolName, detail: host || JSON.stringify(input).slice(0, 500) };
+  }
+
   private async exec(p: ExecParams): Promise<ExecResult> {
     const started = Date.now();
     const { agent } = p;
@@ -552,10 +624,22 @@ export class Runner implements AgentRunner {
     const realKey = this.ctx.settings.anthropicApiKey();
     if (!realKey) return done({ status: "error", text: "", sessionId: null, error: FRIENDLY.noKey, notStarted: true });
 
+    // The environment is being deleted or reset: wait, then make sure the agent still exists.
+    for (let held = this.holds.get(agent.id); held; held = this.holds.get(agent.id)) await held;
+    if (p.controller.signal.aborted || !this.ctx.agents.get(agent.id)) return done({ status: "stopped", text: "", sessionId: null, notStarted: true });
+
     let launch: ClaudeLaunch;
     try {
       if (!this.ctx.runtimes) throw new Error("No environment manager is loaded.");
-      launch = await this.ctx.runtimes.launch({ agent, userId: p.userId, runId: p.runId });
+      const launching = this.ctx.runtimes.launch({ agent, userId: p.userId, runId: p.runId, surface: p.surface.kind });
+      const set = this.launching.get(agent.id) ?? new Set<Promise<unknown>>();
+      this.launching.set(agent.id, set.add(launching));
+      try {
+        launch = await launching;
+      } finally {
+        set.delete(launching);
+        if (!set.size && this.launching.get(agent.id) === set) this.launching.delete(agent.id);
+      }
     } catch (err) {
       const dockerDown = agent.runtime === "docker" && this.ctx.runtimes && !this.ctx.runtimes.dockerAvailable();
       this.ctx.log.warn(`Could not launch @${agent.handle}:`, err);
@@ -566,6 +650,10 @@ export class Runner implements AgentRunner {
         error: dockerDown ? FRIENDLY.docker : FRIENDLY.runtime((err as Error).message || "unknown error"),
         notStarted: true,
       });
+    }
+    if (p.controller.signal.aborted) {
+      launch.release();
+      return done({ status: "stopped", text: "", sessionId: null, notStarted: true });
     }
 
     let text = "";
@@ -601,6 +689,7 @@ export class Runner implements AgentRunner {
         userId: p.userId,
         channelId: p.channelId,
         threadRootId: p.threadRootId,
+        outsideChat: p.outsideChat,
         approvals: this.approvals,
         reader: this.reader,
         signal: p.controller.signal,
@@ -618,6 +707,7 @@ export class Runner implements AgentRunner {
         else mcpServers[name] = config;
       }
       mcpServers.openbot = openbot.server;
+      if (p.noTools) for (const name of Object.keys(mcpServers)) delete mcpServers[name];
 
       const env: Record<string, string> = { ...launch.env, CLAUDE_AGENT_SDK_CLIENT_APP: `openbot/${this.ctx.version}` };
       // The real key must never reach an agent environment.
@@ -629,13 +719,29 @@ export class Runner implements AgentRunner {
       }
 
       const c = agent.capabilities;
-      const builtins = [...READ_TOOLS, ...(c.shell ? SHELL_TOOLS : []), ...(c.web ? WEB_TOOLS : [])];
-      const disallowed = [...(c.shell ? [] : SHELL_TOOLS), ...(c.web ? [] : WEB_TOOLS)];
+      const builtins = p.noTools ? [] : [...READ_TOOLS, ...(c.shell ? SHELL_TOOLS : []), ...(c.web ? WEB_TOOLS : [])];
+      const disallowed = p.noTools ? [...READ_TOOLS, ...SHELL_TOOLS, ...WEB_TOOLS] : [...(c.shell ? [] : SHELL_TOOLS), ...(c.web ? [] : WEB_TOOLS)];
+      const inContainer = agent.runtime === "docker";
+      const pathOpts: PathOptions = {
+        cwd: launch.cwd,
+        home: inContainer ? launch.env.HOME : undefined,
+        pathModule: inContainer ? path.posix : path,
+        realpath: !inContainer,
+      };
+      // Claude Code's own files: session transcripts of every conversation, including private workspace ones.
+      const claudeHome = launch.env.CLAUDE_CONFIG_DIR ?? (launch.env.HOME ? pathOpts.pathModule!.join(launch.env.HOME, ".claude") : null);
+      const claudeData = claudeHome ? [claudeHome, `${claudeHome}.json`] : [];
+      const sandboxed = agent.runtime === "local" && !c.fullAccess;
       const canUseTool: CanUseTool = async (toolName, input, opts) => {
+        if (p.noTools) return { behavior: "deny", message: "No tools are available in this conversation." };
         const blocked = this.blockedReason(agent, toolName);
         if (blocked) return { behavior: "deny", message: blocked };
-        // Sandboxed local agents ask a person before acting outside their folder.
-        if (agent.runtime === "local" && !c.fullAccess && opts.blockedPath) {
+        if (p.surface.kind === "external" && claudeData.length && touchesProtected(toolName, input, claudeData, pathOpts)) {
+          return { behavior: "deny", message: "Claude Code's own files (other conversations) aren't available in outside chats." };
+        }
+        // Sandboxed local agents: anything that isn't known to stay in its folder needs a person's approval.
+        const ask = sandboxed ? this.sandboxAsk(toolName, input, opts.blockedPath, launch.cwd, pathOpts) : null;
+        if (ask) {
           const outcome = await this.approvals.request({
             agentId: agent.id,
             userId: p.userId,
@@ -643,8 +749,8 @@ export class Runner implements AgentRunner {
             threadRootId: p.threadRootId,
             runId: p.runId,
             kind: toolName,
-            title: opts.title ?? `${describeToolUse(toolName, input).label} (outside its folder: ${opts.blockedPath})`,
-            detail: typeof input.command === "string" ? input.command : opts.blockedPath,
+            title: opts.title ?? ask.title,
+            detail: typeof input.command === "string" ? input.command : ask.detail,
             signal: opts.signal,
           });
           if (outcome !== "approved") return { behavior: "deny", message: "The person didn't allow this. Don't retry it; explain what you wanted to do." };
@@ -665,7 +771,7 @@ export class Runner implements AgentRunner {
             mode: this.ctx.config.mode,
             environment: launch.describe,
             surface: p.surface,
-            tools: { sendMessage: Boolean(p.channelId), history: Boolean(p.channelId), call: canCall(tc), approval: Boolean(p.channelId) },
+            tools: { sendMessage: Boolean(p.channelId), history: Boolean(p.channelId), call: !p.noTools && canCall(tc), approval: Boolean(p.channelId) },
           }),
         },
         cwd: launch.cwd,
@@ -677,7 +783,7 @@ export class Runner implements AgentRunner {
         settingSources: [],
         strictMcpConfig: true,
         tools: builtins,
-        allowedTools: openbot.toolNames,
+        allowedTools: p.noTools ? [] : openbot.toolNames,
         disallowedTools: disallowed,
         permissionMode: "default",
         canUseTool,

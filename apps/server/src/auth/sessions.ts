@@ -68,6 +68,12 @@ export class SessionStore {
     return { sessionId: id, user, refreshed };
   }
 
+  /** The session exists and hasn't expired (doesn't extend it). */
+  isActive(sessionId: string): boolean {
+    const row = this.db.get<{ expires_at: string }>("SELECT expires_at FROM auth_sessions WHERE id = ?", sessionId);
+    return Boolean(row && Date.parse(row.expires_at) > Date.now());
+  }
+
   delete(sessionId: string): void {
     this.db.run("DELETE FROM auth_sessions WHERE id = ?", sessionId);
   }

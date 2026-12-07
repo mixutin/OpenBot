@@ -29,9 +29,16 @@ What happens on a call:
    - When the call was started from a channel, the agent posts a short summary
      there.
 
-Members can also call the workspace number. If the caller's number matches a
-member's profile, the agent chosen in the phone settings answers. Anyone else
-hears a short message in Finnish and English, and the call ends.
+Members can also call the workspace number. If the caller's number matches
+exactly one member's profile, the agent chosen in the phone settings answers.
+Anyone else hears a short message in Finnish and English, and the call ends.
+
+Caller ID can be faked, so a matching number alone doesn't prove who is calling.
+Only when the carrier verified the number (Twilio's STIR/SHAKEN attestation
+`TN-Validation-Passed-A`) does the agent get its tools in the call. Otherwise
+the agent is told the caller is unverified and can only talk: no shell, files,
+web, MCP connections or calls. Each number can call at most
+`maxCallsPerAgentPerHour` times an hour.
 
 ## What it costs (approximate)
 
@@ -140,7 +147,7 @@ Call options (`PATCH /api/settings/phone`; all optional):
 | `model` | (each agent's model) | Claude model for calls. A faster, smaller model gives snappier calls because the agent starts speaking sooner. Leave it empty to use the agent's own model (Opus by default). |
 | `inboundAgentId` | none | The agent that answers when a member calls the number. With none set, every caller hears the "members only" message. |
 | `maxCallMinutes` | 15 | Longest call. The agent says goodbye when it is reached. |
-| `maxCallsPerAgentPerHour` | 10 | Guards against an agent calling in a loop. |
+| `maxCallsPerAgentPerHour` | 10 | Guards against an agent calling in a loop. Also the most calls one member gets per hour from all agents together, and the most inbound calls one number may make per hour. The whole workspace places at most 60 outbound calls an hour. |
 
 An empty string clears a field.
 

@@ -91,6 +91,8 @@ export const SPOKEN_FORMATTING = "spoken reply: short plain sentences, no markdo
 export interface FirstTurnInput {
   direction: "outbound" | "inbound";
   personName: string;
+  /** Inbound: whether the carrier verified the caller's number. Default true. */
+  verified?: boolean;
   language: string;
   greeting: string;
   reason: string;
@@ -104,7 +106,11 @@ export function firstTurnPrompt(input: FirstTurnInput): string {
   const lang = phraseLanguage(input.language) === "en" ? "English" : "Finnish";
   const lines = [
     "You are on a live phone call. The person's speech is transcribed for you, and your reply is spoken aloud with text-to-speech.",
-    input.direction === "outbound" ? `You called ${input.personName}.` : `${input.personName} called you.`,
+    input.direction === "outbound"
+      ? `You called ${input.personName}.`
+      : input.verified === false
+        ? `Someone called you from the phone number on ${input.personName}'s profile. Caller ID can be faked and this call isn't verified, so you don't know that it is ${input.personName}: don't share anything private about the workspace or its people, and you have no tools in this call.`
+        : `${input.personName} called you.`,
   ];
   if (input.reason) lines.push(`Why you called: ${input.reason}`);
   if (input.context) lines.push(`Workspace context:\n${input.context}`);

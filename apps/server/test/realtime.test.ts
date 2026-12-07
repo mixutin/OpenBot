@@ -79,4 +79,31 @@ describe("realtime", () => {
 
     for (const c of [bob, cyc, anac]) c.ws.close();
   });
+  test("sockets close when their session signs out, on a password change and when the session is gone", async () => {
+    const me = await s.addUser({ name: "Dee", password: "old password 1" });
+    const laptop = me.cookie;
+    const phone = s.context.sessions.create(me.id);
+    const tablet = s.context.sessions.create(me.id);
+    const closed = (ws: WebSocket) => new Promise<number>((resolve) => ws.on("close", (code) => resolve(code)));
+
+    const a = await connect(s.url, laptop);
+    const b = await connect(s.url, phone);
+    const c = await connect(s.url, tablet);
+    const aClosed = closed(a.ws);
+    assert.equal((await s.api("POST", "/api/auth/logout", { cookie: laptop })).status, 200);
+    assert.equal(await aClosed, 4001, "logging out closes that session's socket");
+
+    // "Sign out other devices": the tablet's socket closes, the phone (making the change) stays.
+    const cClosed = closed(c.ws);
+    const changed = await s.api("PATCH", "/api/users/me", { cookie: phone, body: { currentPassword: "old password 1", newPassword: "new password 2" } });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal(await cClosed, 4001);
+    assert.equal(b.ws.readyState, WebSocket.OPEN);
+
+    // A session removed any other way (or expired) is noticed by the heartbeat.
+    const bClosed = closed(b.ws);
+    s.context.sessions.deleteForUser(me.id);
+    (s.context.hub as unknown as { heartbeat(): void }).heartbeat();
+    assert.equal(await bClosed, 4001);
+  });
 });

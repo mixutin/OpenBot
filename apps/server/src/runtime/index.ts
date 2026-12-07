@@ -49,6 +49,8 @@ export const register: ServerExtension = (ctx, app) => {
     gateway,
     serverHost: ctx.config.host,
     serverPort: () => ctx.port,
+    onAgentNetworks: (subnets) => ctx.proxyTrust.addAgentNetworks(subnets),
+    desktopPassword: (agentId) => ctx.secrets.deriveKey(`openbot:desktop:${agentId}`, 24).toString("base64url"),
     onAvailability: (available) => {
       ctx.features.docker = available;
     },

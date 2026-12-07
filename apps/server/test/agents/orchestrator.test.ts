@@ -176,6 +176,21 @@ describe("orchestrator triggers", () => {
     s.context.settings.update({ agentHopLimit: 4 });
   });
 
+  test("making an agent private cuts off people who already had a DM with it", async () => {
+    const ops = s.context.agents.create({ name: "Ops", handle: "ops", ownerId: ana.id, runtime: "docker" });
+    const dm = await s.api("POST", "/api/channels", { cookie: bo.cookie, body: { kind: "dm", members: [{ type: "agent", id: ops.id }] } });
+    assert.equal(dm.status, 201, JSON.stringify(dm.body));
+    await post(bo.cookie, dm.body.id, "hello");
+    await s.settle();
+    assert.equal(s.query.calls.length, 1);
+
+    s.context.agents.update(ops.id, { visibility: "private" });
+    await post(bo.cookie, dm.body.id, "still there?");
+    await s.settle();
+    assert.equal(s.query.calls.length, 1, "Bo can't use the agent any more");
+    assert.equal(agentMessages(dm.body.id, ops.id).length, 1);
+  });
+
   test("one run per agent and conversation; follow-ups are batched", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));

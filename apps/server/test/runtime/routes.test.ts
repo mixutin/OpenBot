@@ -108,6 +108,14 @@ describe("runtime module in individual mode", () => {
     assert.equal(req.kind, "sudo");
     assert.ok(!JSON.stringify(requests).includes(PASSWORD));
 
+    // Outside chats and phone calls run with no person: the owner's password is never released.
+    ctx.runtime!.sudo.set(owner.id, { policy: "auto" });
+    const outside = tokens.issue({ agentId: sudoAgent.id, userId: null, runId: "r3" });
+    const refused = await ask(outside);
+    assert.equal(refused.status, 403);
+    assert.ok(!String(refused.body?.error?.message ?? refused.body).includes(PASSWORD));
+    assert.match(String((requests[0] as { detail: string }).detail), /can't tell/);
+
     tokens.revoke(token);
     assert.equal((await ask(token)).status, 401);
   });
@@ -152,6 +160,7 @@ describe("runtime module in individual mode", () => {
       vnc = new WebSocketServer({ port: 0, host: "127.0.0.1" });
       vnc.on("connection", (ws, req) => {
         received.push(`connect ${req.url}`);
+        received.push(`auth ${req.headers.authorization ?? "none"}`);
         ws.send(Buffer.from("RFB 003.008\n"));
         ws.on("message", (data) => {
           received.push(data.toString());
@@ -160,7 +169,7 @@ describe("runtime module in individual mode", () => {
       });
       await new Promise<void>((r) => vnc.once("listening", () => r()));
       vncPort = (vnc.address() as AddressInfo).port;
-      s.context.runtime!.manager.desktopTarget = async () => ({ host: "127.0.0.1", port: vncPort });
+      s.context.runtime!.manager.desktopTarget = async () => ({ host: "127.0.0.1", port: vncPort, headers: { authorization: "Basic b3BlbmJvdDpwdw==" } });
     });
     after(() => new Promise<void>((r) => vnc.close(() => r())));
 
@@ -189,6 +198,7 @@ describe("runtime module in individual mode", () => {
       await gotTwo;
       assert.deepEqual(messages, ["RFB 003.008\n", "echo:RFB 003.008\n"]);
       assert.ok(received.includes("connect /websockify"));
+      assert.ok(received.includes("auth Basic b3BlbmJvdDpwdw=="), "the relay sends the agent's desktop password upstream");
       ws.close();
     });
 

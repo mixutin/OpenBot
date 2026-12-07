@@ -6,6 +6,10 @@
  * - Forwards only the endpoints Claude Code needs; request and response bodies
  *   stream through unchanged (server-sent events included).
  * - Meters token usage per day, agent, person and model.
+ * - Limits each run (and agent) to a few requests at a time, so one agent
+ *   can't take every upstream connection, and refuses a run's requests once
+ *   it has spent its budget (the admin's per-reply limit), whatever the agent
+ *   does with its token.
  *
  * Written against plain Node request/response objects so it can serve both
  * the main Fastify app and the small listener agent containers use.
@@ -24,6 +28,11 @@ export const DEFAULT_UPSTREAM = "https://api.anthropic.com";
 export const MAX_REQUEST_BYTES = 64 * 1024 * 1024;
 /** JSON responses are buffered up to this size to read their usage. */
 const MAX_METERED_JSON_BYTES = 8 * 1024 * 1024;
+/** Requests one run, and one agent, may have open at once. */
+export const MAX_IN_FLIGHT_PER_RUN = 8;
+export const MAX_IN_FLIGHT_PER_AGENT = 16;
+/** How long a run's spending is remembered (tokens live at most this long). */
+const SPENT_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Endpoints Claude Code uses with a custom base URL. Everything else is refused. */
 const ALLOWED: { method: string; path: RegExp; metered: boolean }[] = [
@@ -58,6 +67,10 @@ export interface LlmProxyOptions {
   upstream: () => string;
   /** Called after a metered request finished (or was cut off) with its usage. */
   onUsage?: (who: RunIdentity, usage: Usage, costUsd: number) => void;
+  /** The most one run may spend (USD), or null for no limit. Read on every request. */
+  runBudgetUsd?: () => number | null;
+  maxInFlightPerRun?: number;
+  maxInFlightPerAgent?: number;
 }
 
 function sendError(res: ServerResponse, status: number, type: string, message: string): void {
@@ -122,8 +135,28 @@ class Limit extends Transform {
 export class LlmProxy {
   private readonly httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
   private readonly httpAgent = new http.Agent({ keepAlive: true, maxSockets: 64 });
+  private readonly inFlightRuns = new Map<string, number>();
+  private readonly inFlightAgents = new Map<string, number>();
+  private readonly spent = new Map<string, { usd: number; at: number }>();
 
   constructor(private readonly opts: LlmProxyOptions) {}
+
+  /** Estimated spending of a run so far (USD). */
+  spentBy(runId: string): number {
+    return this.spent.get(runId)?.usd ?? 0;
+  }
+
+  private addSpent(runId: string, usd: number): void {
+    const now = Date.now();
+    this.spent.set(runId, { usd: this.spentBy(runId) + usd, at: now });
+    if (this.spent.size > 1000) for (const [id, e] of this.spent) if (now - e.at > SPENT_TTL_MS) this.spent.delete(id);
+  }
+
+  private static bump(map: Map<string, number>, key: string, delta: 1 | -1): void {
+    const n = (map.get(key) ?? 0) + delta;
+    if (n > 0) map.set(key, n);
+    else map.delete(key);
+  }
 
   /**
    * Handle one request. `path` is the part after the /llm prefix, including
@@ -151,6 +184,29 @@ export class LlmProxy {
       req.resume();
       return sendError(res, 413, "request_too_large", "The request is too large for OpenBot's API proxy.");
     }
+    const budget = this.opts.runBudgetUsd?.() ?? null;
+    if (rule.metered && budget !== null && budget > 0 && this.spentBy(who.runId) >= budget) {
+      req.resume();
+      return sendError(res, 403, "permission_error", "This reply reached its spending limit (set by a workspace admin), so OpenBot stopped forwarding requests.");
+    }
+    if (
+      (this.inFlightRuns.get(who.runId) ?? 0) >= (this.opts.maxInFlightPerRun ?? MAX_IN_FLIGHT_PER_RUN) ||
+      (this.inFlightAgents.get(who.agentId) ?? 0) >= (this.opts.maxInFlightPerAgent ?? MAX_IN_FLIGHT_PER_AGENT)
+    ) {
+      req.resume();
+      return sendError(res, 429, "rate_limit_error", "Too many requests at once from this AI employee. Wait for the others to finish.");
+    }
+    LlmProxy.bump(this.inFlightRuns, who.runId, 1);
+    LlmProxy.bump(this.inFlightAgents, who.agentId, 1);
+    try {
+      await this.forward(req, res, url, rule.metered, who, apiKey);
+    } finally {
+      LlmProxy.bump(this.inFlightRuns, who.runId, -1);
+      LlmProxy.bump(this.inFlightAgents, who.agentId, -1);
+    }
+  }
+
+  private async forward(req: IncomingMessage, res: ServerResponse, url: URL, metered: boolean, who: RunIdentity, apiKey: string): Promise<void> {
 
     const target = new URL(this.opts.upstream().replace(/\/+$/, "") + url.pathname + url.search);
     const client = target.protocol === "http:" ? http : https;
@@ -160,7 +216,7 @@ export class LlmProxy {
       agent: target.protocol === "http:" ? this.httpAgent : this.httpsAgent,
     });
 
-    const meter = rule.metered ? new UsageCollector() : null;
+    const meter = metered ? new UsageCollector() : null;
     let recorded = false;
     const record = () => {
       if (recorded || !meter) return;
@@ -169,6 +225,7 @@ export class LlmProxy {
       if (!usage) return;
       try {
         const cost = recordUsage(this.opts.db, who, usage);
+        this.addSpent(who.runId, cost);
         this.opts.onUsage?.(who, usage, cost);
       } catch (err) {
         this.opts.log.error("Could not record token usage:", err);

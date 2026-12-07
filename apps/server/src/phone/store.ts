@@ -101,6 +101,29 @@ export class PhoneCallStore {
   }
 
   /** Outbound calls an agent placed since the given time. */
+  /** Outbound calls to one person (any agent) since a time. */
+  countRecentOutboundToUser(userId: string, sinceIso: string): number {
+    return (
+      this.db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM phone_calls WHERE user_id = ? AND direction = 'outbound' AND started_at >= ?",
+        userId,
+        sinceIso,
+      )?.n ?? 0
+    );
+  }
+
+  /** Calls in one direction, workspace-wide or from/to one number, since a time. */
+  countRecent(direction: "outbound" | "inbound", sinceIso: string, number?: string): number {
+    return (
+      this.db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM phone_calls WHERE direction = ? AND started_at >= ?${number ? " AND number = ?" : ""}`,
+        direction,
+        sinceIso,
+        ...(number ? [number] : []),
+      )?.n ?? 0
+    );
+  }
+
   countRecentOutbound(agentId: string, sinceIso: string): number {
     return (
       this.db.get<{ n: number }>(

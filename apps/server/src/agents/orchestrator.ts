@@ -144,11 +144,19 @@ export class Orchestrator {
     if (this.slots.size === 0) for (const resolve of this.idleWaiters.splice(0)) resolve();
   }
 
+  /** Drop the queued follow-ups of an agent (it is being deleted or reset). */
+  cancelAgent(agentId: string): void {
+    for (const [key, slot] of this.slots) if (key.startsWith(`${agentId}|`) && slot.next?.agentId === agentId) slot.next = null;
+  }
+
   private async run(job: Job): Promise<void> {
     const agent = this.ctx.agents.get(job.agentId);
     const channel = this.ctx.channels.getRow(job.channelId);
     if (!agent || !channel || channel.archived_at) return;
     if (!this.ctx.channels.isMember(channel.id, { type: "agent", id: agent.id })) return;
+    // The person must still be allowed to use the agent: making it private cuts off
+    // people who already had a DM or group with it.
+    if (job.chain.userId && !this.ctx.agents.isVisibleTo(agent, job.chain.userId)) return;
     const triggered = new Set<string>([agent.id]);
     await this.runner.runWorkspace(agent, {
       channelId: channel.id,

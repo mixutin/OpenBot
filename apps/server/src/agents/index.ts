@@ -51,7 +51,7 @@ export function createAgentsExtension(opts: AgentsExtensionOptions = {}): Server
     ctx.approvals = approvals;
     ctx.runner = runner;
     orchestrator.attach();
-    agentRoutes(app, ctx, { mcp, runner, approvals });
+    agentRoutes(app, ctx, { mcp, runner, approvals, orchestrator });
 
     ctx.onClose(async () => {
       orchestrator.detach();

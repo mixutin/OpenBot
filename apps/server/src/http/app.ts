@@ -28,7 +28,7 @@ const FASTIFY_CODES: Record<string, string> = {
 export async function buildApp(ctx: ServerContext): Promise<FastifyInstance> {
   const app = Fastify({
     logger: false,
-    trustProxy: ctx.config.trustProxy,
+    trustProxy: ctx.config.trustProxy === "auto" ? (address: string) => ctx.proxyTrust.trusts(address) : ctx.config.trustProxy,
     bodyLimit: 1024 * 1024,
     routerOptions: { ignoreTrailingSlash: true },
   });

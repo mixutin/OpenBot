@@ -1,7 +1,8 @@
 /**
  * The "openbot" tools an agent gets in every run, served in-process through
- * the SDK's MCP server support. Workspace runs get the chat tools; external
- * runs (connectors, phone) only the safe read-only ones plus call_member.
+ * the SDK's MCP server support. Workspace runs get the chat tools; phone
+ * calls the member list plus call_member; outside chats (connectors, where
+ * anyone may be writing) none: no directory of members, no phoning them.
  */
 import { createSdkMcpServer, tool, type McpSdkServerConfigWithInstance, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import type { Agent, AgentActivity, Message } from "@openbot/shared";
@@ -21,6 +22,8 @@ export interface ToolContext {
   userId: string | null;
   /** Workspace conversation; null for external runs. */
   channelId: string | null;
+  /** An outside chat (Discord, Telegram, Slack connector): strangers may be writing. */
+  outsideChat?: boolean;
   threadRootId: string | null;
   approvals: ApprovalService;
   reader: ConversationReader;
@@ -35,14 +38,15 @@ const ok = (text: string): ToolResult => ({ content: [{ type: "text", text }] })
 const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 
 /** Can this run offer call_member at all? */
-export function canCall(tc: Pick<ToolContext, "ctx" | "agent">): boolean {
-  return Boolean(tc.agent.capabilities.phone && tc.ctx.phone?.configured());
+export function canCall(tc: Pick<ToolContext, "ctx" | "agent" | "outsideChat">): boolean {
+  return Boolean(!tc.outsideChat && tc.agent.capabilities.phone && tc.ctx.phone?.configured());
 }
 
 export function buildOpenbotTools(tc: ToolContext): SdkMcpToolDefinition<any>[] {
   const tools: SdkMcpToolDefinition<any>[] = [];
   const { ctx, agent } = tc;
   const channelId = tc.channelId;
+  if (tc.outsideChat) return tools;
 
   if (channelId) {
     tools.push(

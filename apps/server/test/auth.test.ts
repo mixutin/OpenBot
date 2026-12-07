@@ -96,6 +96,30 @@ describe("enterprise sign-in", () => {
     assert.equal(last, 429);
   });
 
+  test("one account can't be guessed from many addresses", async () => {
+    const attempt = (ip: string) =>
+      s.api("POST", "/api/auth/login", { body: { email: "victim@example.com", password: "guess" }, headers: { "x-forwarded-for": ip } });
+    for (let i = 1; i <= 30; i++) assert.equal((await attempt(`203.0.113.${i}`)).status, 401);
+    assert.equal((await attempt("203.0.113.99")).status, 429);
+  });
+
+  test("agent containers can't pick their client address with X-Forwarded-For", async () => {
+    // The agents' Docker network, as the runtime module reports it.
+    s.context.proxyTrust.addAgentNetworks(["172.30.0.0/16"]);
+    let last = 0;
+    for (let i = 1; i <= 31; i++) {
+      const res = await s.app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        remoteAddress: "172.30.0.5",
+        headers: { host: "127.0.0.1", "x-requested-with": "openbot", "content-type": "application/json", "x-forwarded-for": `198.51.100.${i}` },
+        payload: JSON.stringify({ email: `target${i}@example.com`, password: "guess" }),
+      });
+      last = res.statusCode;
+    }
+    assert.equal(last, 429, "every attempt counted against the agent's own address");
+  });
+
   test("security headers and JSON errors", async () => {
     const res = await s.api("GET", "/api/nope");
     assert.equal(res.status, 404);

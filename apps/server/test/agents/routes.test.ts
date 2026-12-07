@@ -94,6 +94,53 @@ describe("agent routes (enterprise)", () => {
     assert.equal((await s.api("POST", "/api/agents", { cookie: admin.cookie, body: { name: "Temp", handle: "temp" } })).status, 201);
   });
 
+  test("deleting an agent while a follow-up is queued doesn't start it again", async () => {
+    const a = (await s.api("POST", "/api/agents", { cookie: admin.cookie, body: { name: "Racer", handle: "racer" } })).body as Agent;
+    const dm = await s.api("POST", "/api/channels", { cookie: admin.cookie, body: { kind: "dm", members: [{ type: "agent", id: a.id }] } });
+    // The first run works until it is aborted; a second message queues a follow-up.
+    s.query.push(async function* (call) {
+      yield { type: "system", subtype: "init", session_id: "old-session" } as never;
+      await new Promise<void>((resolve) => call.options.abortController!.signal.addEventListener("abort", () => resolve()));
+      throw Object.assign(new Error("Operation aborted"), { name: "AbortError" });
+    });
+    const launchesBefore = s.runtimes.launches.length;
+    await s.api("POST", `/api/channels/${dm.body.id}/messages`, { cookie: admin.cookie, body: { text: "start" } });
+    for (let i = 0; i < 50 && s.runtimes.launches.length === launchesBefore; i++) await new Promise((r) => setTimeout(r, 10));
+    await s.api("POST", `/api/channels/${dm.body.id}/messages`, { cookie: admin.cookie, body: { text: "and then" } });
+
+    // Removing the environment takes a while; nothing may launch meanwhile or after.
+    const destroy = s.runtimes.destroy.bind(s.runtimes);
+    s.runtimes.destroy = async (id) => {
+      await new Promise((r) => setTimeout(r, 50));
+      return destroy(id);
+    };
+    try {
+      assert.deepEqual((await s.api("DELETE", `/api/agents/${a.id}`, { cookie: admin.cookie })).body, { ok: true });
+      await s.settle();
+    } finally {
+      s.runtimes.destroy = destroy;
+    }
+    assert.equal(s.runtimes.launches.length, launchesBefore + 1, "the queued follow-up never launched");
+    assert.equal(s.context.db.get("SELECT 1 AS x FROM agent_conversations WHERE agent_id = ?", a.id), undefined);
+  });
+
+  test("a reset waits for a launch in progress and drops the old session", async () => {
+    const a = (await s.api("POST", "/api/agents", { cookie: admin.cookie, body: { name: "Resetter", handle: "resetter" } })).body as Agent;
+    const dm = await s.api("POST", "/api/channels", { cookie: admin.cookie, body: { kind: "dm", members: [{ type: "agent", id: a.id }] } });
+    s.query.push(async function* (call) {
+      yield { type: "system", subtype: "init", session_id: "stale-session" } as never;
+      await new Promise<void>((resolve) => call.options.abortController!.signal.addEventListener("abort", () => resolve()));
+      throw Object.assign(new Error("Operation aborted"), { name: "AbortError" });
+    });
+    const launchesBefore = s.runtimes.launches.length;
+    await s.api("POST", `/api/channels/${dm.body.id}/messages`, { cookie: admin.cookie, body: { text: "work" } });
+    for (let i = 0; i < 50 && s.runtimes.launches.length === launchesBefore; i++) await new Promise((r) => setTimeout(r, 10));
+    const reset = await s.api("POST", `/api/agents/${a.id}/runtime/reset`, { cookie: admin.cookie });
+    assert.equal(reset.status, 200);
+    await s.settle();
+    assert.equal(s.services.runner.getSession(a.id, dm.body.id, null), null, "the aborted run didn't store its session after the reset");
+  });
+
   test("runtime control calls the runtime manager", async () => {
     const a = (await s.api("POST", "/api/agents", { cookie: admin.cookie, body: { name: "Ops" } })).body as Agent;
     const info = await s.api("GET", `/api/agents/${a.id}/runtime`, { cookie: bo.cookie });

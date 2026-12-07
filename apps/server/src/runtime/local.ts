@@ -22,7 +22,8 @@ import type { Logger } from "../lib/logger.js";
 import type { RunTokens } from "../llm/tokens.js";
 import type { ClaudeBinaryResolver } from "./claude-binary.js";
 import { collect } from "./docker.js";
-import { claudeArgs, localProcessEnv, scrubEnv } from "./env.js";
+import { isInside } from "../agents/tool-paths.js";
+import { claudeArgs, localProcessEnv, sandboxedProcessEnv, scrubEnv } from "./env.js";
 import { errorInfo, RuntimeError, runtimeInfo } from "./info.js";
 import { ASKPASS_PATH } from "./sudo.js";
 
@@ -44,8 +45,34 @@ export const SANDBOX_ALLOWED_DOMAINS = [
   "archive.ubuntu.com",
 ];
 
-/** Credential files and folders sandboxed commands may not read (relative to the home folder). */
-const PRIVATE_HOME_PATHS = [".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".claude", ".config/gcloud", ".config/gh", ".netrc", ".npmrc", ".pypirc", ".git-credentials"];
+/**
+ * Folders in the home folder sandboxed commands may still read (relative to it): developer
+ * toolchains and caches. Everything else in the home folder (browser profiles, the desktop
+ * app's profile, config files, credentials) is off limits.
+ */
+export const TOOLCHAIN_HOME_PATHS = [
+  ".gitconfig",
+  ".cache",
+  ".npm",
+  ".nvm",
+  ".volta",
+  ".fnm",
+  ".bun",
+  ".deno",
+  ".yarn",
+  ".cargo",
+  ".rustup",
+  ".pyenv",
+  ".rbenv",
+  ".gem",
+  ".asdf",
+  ".sdkman",
+  ".m2",
+  ".gradle",
+  "go",
+  ".local/bin",
+  ".local/lib",
+];
 
 export interface LocalRuntimeOptions {
   dataDir: string;
@@ -127,6 +154,9 @@ export class LocalRuntime {
 
   sandboxSettings(agentId: string): Record<string, unknown> {
     const work = this.workDir(agentId);
+    const dataDir = path.resolve(this.opts.dataDir);
+    // A toolchain folder that holds OpenBot's data (an unusual data folder setting) is not re-opened.
+    const toolchains = TOOLCHAIN_HOME_PATHS.map((p) => path.join(this.home, p)).filter((p) => !isInside(dataDir, p));
     return {
       enabled: true,
       failIfUnavailable: true,
@@ -134,8 +164,8 @@ export class LocalRuntime {
       allowUnsandboxedCommands: false,
       filesystem: {
         allowWrite: [work],
-        denyRead: [this.opts.dataDir, ...PRIVATE_HOME_PATHS.map((p) => path.join(this.home, p))],
-        allowRead: [work],
+        denyRead: [this.home, dataDir],
+        allowRead: [work, ...toolchains],
       },
       network: { allowedDomains: SANDBOX_ALLOWED_DOMAINS },
     };
@@ -149,8 +179,9 @@ export class LocalRuntime {
     const claude = await this.opts.resolver.resolve();
     const token = this.opts.tokens.issue({ agentId: agent.id, userId: req.userId, runId: req.runId });
     const fullAccess = Boolean(agent.capabilities.fullAccess);
-    const sudoUser = req.userId ?? agent.ownerId;
-    const sudo = fullAccess && Boolean(agent.capabilities.sudo) && this.platform !== "win32" && this.opts.sudoAvailable(sudoUser);
+    // sudo only for a person's own workspace runs: never for outside chats or phone calls.
+    const external = req.surface === "external" || !req.userId;
+    const sudo = fullAccess && Boolean(agent.capabilities.sudo) && this.platform !== "win32" && !external && this.opts.sudoAvailable(req.userId!);
     const cwd = this.workDir(agent.id);
 
     const env: Record<string, string> = {
@@ -168,20 +199,28 @@ export class LocalRuntime {
 
     return {
       executable: claude.path,
-      spawn: (options: SpawnOptions) => this.spawnClaude(claude.path, options, env, secretValues(), cwd),
+      spawn: (options: SpawnOptions) => this.spawnClaude(claude.path, options, env, secretValues(), cwd, !fullAccess),
       cwd,
       env,
       sandbox: fullAccess ? undefined : this.sandboxSettings(agent.id),
       mcpServers: {},
-      describe: this.describe(agent, cwd, fullAccess, sudo),
+      describe: this.describe(agent, cwd, fullAccess, sudo, external),
       release: () => this.opts.tokens.revoke(token),
     };
   }
 
-  private spawnClaude(file: string, options: SpawnOptions, env: Record<string, string>, secrets: Array<string | undefined>, cwd: string): SpawnedProcess {
+  private spawnClaude(
+    file: string,
+    options: SpawnOptions,
+    env: Record<string, string>,
+    secrets: Array<string | undefined>,
+    cwd: string,
+    sandboxed: boolean,
+  ): SpawnedProcess {
     const child = this.spawnImpl(file, claudeArgs(options.args), {
       cwd: options.cwd ?? cwd,
-      env: localProcessEnv(options.env, env, secrets),
+      // Sandboxed agents get only the basics, not the person's tokens from the environment.
+      env: sandboxed ? sandboxedProcessEnv(options.env, env, secrets) : localProcessEnv(options.env, env, secrets),
       stdio: ["pipe", "pipe", "pipe"],
       signal: options.signal,
       windowsHide: true,
@@ -206,12 +245,12 @@ export class LocalRuntime {
     return collect(Object.assign(child, { get stderrText() { return stderr; } }), opts);
   }
 
-  private describe(agent: Agent, cwd: string, fullAccess: boolean, sudo: boolean): string {
+  private describe(agent: Agent, cwd: string, fullAccess: boolean, sudo: boolean, external: boolean): string {
     const osName = this.platform === "darwin" ? "macOS" : this.platform === "win32" ? "Windows" : "Linux";
     if (!fullAccess) {
       return [
         `You work on the person's ${osName} computer in your own folder ${cwd}.`,
-        "Shell commands run in a sandbox: they can only change files inside that folder and can't read OpenBot's data or the person's credentials.",
+        "Shell commands run in a sandbox: they can only change files inside that folder and can't read the person's home folder (apart from developer tool folders) or OpenBot's data. Reading or changing files outside your folder needs the person's approval.",
         "Some websites may need the person's approval the first time. You have no desktop or browser window here.",
       ].join(" ");
     }
@@ -220,6 +259,7 @@ export class LocalRuntime {
       "Anything you do affects their real files and system: prefer working in that folder, and ask before deleting, overwriting or installing things outside it.",
     ];
     if (sudo) parts.push('For administrator commands use "sudo -A <command>" (never plain sudo, and never ask for the password); the person may have to approve each use.');
+    else if (agent.capabilities.sudo && external) parts.push("sudo isn't available in outside chats and phone calls.");
     else if (agent.capabilities.sudo) parts.push("sudo isn't available right now: the person hasn't stored a sudo password in OpenBot.");
     else parts.push("You can't use sudo.");
     return parts.join(" ");

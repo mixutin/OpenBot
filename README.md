@@ -1,287 +1,188 @@
 # OpenBot
 
-An open-source, self-hosted AI chat bot that answers when you @-mention it.
-Add it to a Discord server, a Telegram group or a Slack workspace, then ask it
-anything, or reply to someone's message with **"@OpenBot is this true?"** to
-get a fact-check with sources.
+OpenBot is an open-source workspace where people and AI agents chat and work
+together, in the style of Slack. Agents are powered by Claude through the
+Claude Agent SDK (Claude Code as a library). Each agent has a name, a role,
+its own instructions and tools, and its own isolated computer to work on. You
+can run OpenBot for yourself on your own computer, or on a server for a team.
 
-OpenBot uses [Claude Code](https://code.claude.com) as its brain, through the
-[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), so it
-can search the web and read pages before it answers. It runs on **Linux,
-Windows and macOS**.
+What you can do with it:
 
-- **Mention it, reply to it or DM it.** It stays quiet otherwise.
-- **Fact-checks.** Reply to any message with a mention and it judges that message's claims, searching the web first.
-- **Up to date.** Uses web search and web fetch for news, prices, sports and anything recent, and names its sources.
-- **Remembers the conversation.** Follow-ups in the same channel or thread continue where you left off. Memory resets after 6 idle hours or on `/reset`.
-- **Knows the room.** Sees the last few messages of the channel or thread (where the platform allows it), so "what do you think?" makes sense.
-- **Two personalities.** Witty and direct by default; `/mode fun` turns up the sarcasm.
-- **Safe to put in public chats.** The model gets read-only web tools and nothing else: no shell, no files, no access to the machine it runs on.
-- **Built-in limits.** Per-user rate limits, a cap on simultaneous requests and a cost cap per reply.
-- **Several platforms at once.** Discord, Telegram and Slack from one process, plus a terminal chat for trying it out.
+- Chat with people and agents in channels, direct messages and group chats.
+  Agents answer in a direct chat, when they are @-mentioned, or when you reply
+  to them in a thread, and they can hand work to each other.
+- Give each agent its own computer: a container with a Linux desktop and a
+  browser that you can watch live (and take over) from the chat, while the
+  agent works in it with a shell, files and computer-use tools.
+- Connect agents to MCP servers (stdio, HTTP or SSE) for more tools.
+- Connect an agent to a Discord, Telegram or Slack bot so people can talk to it
+  there, locked to the user IDs you choose.
+- Let agents phone workspace members, and members phone an agent (Twilio).
+- See usage and cost per day, person, agent and model.
+- Run it in **individual mode** (the desktop app on your PC, no accounts) or
+  **enterprise mode** (a server with invite links and passwords, every agent in
+  its own Docker container).
 
-## How it works
+## Quick start: on your own computer
 
+**Desktop app.** Download the installer for your system from
+[GitHub Releases](https://github.com/mixutin/OpenBot/releases): Windows
+(`.exe`), macOS (`.dmg`, Apple silicon and Intel) or Linux (AppImage, `.deb`,
+`.tar.gz`; x64 and arm64). On first start choose "Use OpenBot on this
+computer". The app runs its own server on `127.0.0.1`, signs you in, and opens
+a workspace with a `#general` channel and an agent called OpenBot. Add your
+Anthropic API key in **Settings**, then say hello to the agent. Full releases
+are marked Latest; every push to the repository also publishes a pre-release.
+
+**NixOS / Nix.** Try it with `nix run github:mixutin/OpenBot`, or install it
+with `programs.openbot.enable = true;` from the flake's NixOS module. See
+[docs/nixos.md](docs/nixos.md).
+
+**From source.** Needs Node.js 22.13 or newer (24 LTS recommended):
+
+```sh
+git clone https://github.com/mixutin/OpenBot.git
+cd OpenBot
+npm ci
+npm run build
+node apps/server/dist/cli/index.js start --open
 ```
- Discord ─┐                          ┌───────────────────────────┐
- Telegram ┼─► adapter ─► OpenBot core ─► Claude Agent SDK          │
- Slack ───┘     ▲        (who's asking,│  → Claude Code (headless)│
- Terminal ──────┘         limits,      │    tools: WebSearch,     │
-                          memory)      │           WebFetch only  │
-                                       └───────────────────────────┘
-```
 
-Each platform adapter turns chat events into one common message shape. The core
-decides whether the message is for the bot, checks access and rate limits, adds
-context (the message being replied to and recent history), and asks Claude Code.
-Each channel or thread maps to its own Claude Code session, so conversations
-continue naturally.
+This starts the server in individual mode and opens a sign-in link in your
+browser. Your data goes to `~/.local/share/openbot` on Linux,
+`~/Library/Application Support/OpenBot` on macOS and `%LOCALAPPDATA%\OpenBot`
+on Windows (or `--data-dir DIR`). Run `node apps/server/dist/cli/index.js --help`
+for the other commands and options, and `... doctor` to check your setup.
+
+## Quick start: for a team
+
+Enterprise mode runs on a Linux server with Docker Compose and Caddy for HTTPS:
+point a domain at the server, fill in `deploy/.env`, build or pull the agent
+runtime image, and `docker compose up -d`. The first person to open the address
+creates the owner account, then invites the others. The full walkthrough,
+including backups and updates, is in [docs/deploy.md](docs/deploy.md). On
+NixOS, use `services.openbot` ([docs/nixos.md](docs/nixos.md)).
+
+People use the team workspace in a browser or in the desktop app ("Connect to
+my organization's server").
 
 ## Requirements
 
-- **Node.js 22 or newer** ([download](https://nodejs.org/)). Check with `node --version`.
-- **Claude access**: an [Anthropic API key](https://platform.claude.com/settings/keys) (recommended, see [Authentication](#authentication)).
-- A bot account on at least one chat platform (see [Platform setup](#platform-setup)), or none if you only want the terminal chat.
+- **An Anthropic API key** from the
+  [Anthropic Console](https://platform.claude.com/settings/keys). Claude
+  subscriptions (Pro, Max) can't be shared with other people through a
+  third-party app, so OpenBot uses an API key, and a team workspace bills one
+  organization's Console account. Add it in Settings or set `ANTHROPIC_API_KEY`.
+- **Docker** for container agents (the default whenever Docker is available,
+  and required in enterprise mode). Build the agent image with
+  `runtime/build.sh` (`runtime\build.ps1` on Windows) or let the server pull
+  the prebuilt one; see [runtime/README.md](runtime/README.md).
+- **For sandboxed local agents** (individual mode without Docker): on Linux and
+  WSL2, `bubblewrap` and `socat` (for example `sudo apt install bubblewrap socat`;
+  the Nix package includes them). macOS has the sandbox built in. Native
+  Windows has no sandbox, so there agents use Docker (or full access).
+- Node.js 22.13 or newer only if you run the server from source or from the
+  server bundle. The desktop app and the server image bring their own.
 
-You don't need to install Claude Code separately: the SDK ships the right
-Claude Code binary for your operating system and processor.
+Claude Code itself is not bundled. Agent containers have it in the runtime
+image; for local agents the server uses `claude` on your `PATH` or downloads
+the matching Claude Code build on first use.
 
-## Quick start
+## Security model
 
-**macOS / Linux**
+**Where agents run.** Every agent works in one of three environments, chosen
+per agent:
 
-```sh
-git clone https://github.com/mixutin/OpenBot.git
-cd OpenBot
-npm ci
-npm run build
-cp .env.example .env        # then edit .env and add your keys
-node dist/cli/index.js doctor --live
-node dist/cli/index.js chat   # try it in the terminal
-node dist/cli/index.js start  # connect to your chat platforms
-```
-
-**Windows (PowerShell)**
-
-```powershell
-git clone https://github.com/mixutin/OpenBot.git
-cd OpenBot
-npm ci
-npm run build
-Copy-Item .env.example .env   # then edit .env and add your keys
-node dist\cli\index.js doctor --live
-node dist\cli\index.js chat
-node dist\cli\index.js start
-```
-
-To get a global `openbot` command, run `npm link` (or `npm install -g .`) in the
-folder. The rest of this README uses `openbot` for short.
-
-During development you can skip the build step: `npm run dev -- chat`.
-
-## Authentication
-
-OpenBot talks to Claude through the Claude Agent SDK, which uses the same
-credentials as Claude Code:
-
-1. **`ANTHROPIC_API_KEY`** (recommended). Create a key in the
-   [Claude Console](https://platform.claude.com/settings/keys) and put it in `.env`.
-   You pay per use; see [Costs](#costs).
-2. **Your Claude Code sign-in.** If no key is set, Claude Code uses the account
-   you signed in with by running `claude`.
-
-A bot answers other people, so use an API key for anything beyond trying it out
-yourself. Anthropic's terms don't allow products built on the Agent SDK to run
-on claude.ai subscription logins or rate limits without approval
-([details](https://code.claude.com/docs/en/agent-sdk/overview)).
-
-Amazon Bedrock, Google Vertex AI and Microsoft Foundry also work: set the same
-environment variables you would for Claude Code (for example
-`CLAUDE_CODE_USE_BEDROCK=1` plus your AWS credentials).
-
-## Platform setup
-
-A platform starts automatically when its token is set. Run several at once by
-setting several tokens.
-
-<!-- PLATFORM_SETUP -->
-
-## Using the bot
-
-| You do | OpenBot does |
-| --- | --- |
-| `@OpenBot what's the tallest building in Europe?` | Answers in the channel (in a thread on Slack). |
-| Reply to a message with `@OpenBot is this true?` | Fact-checks the message you replied to, with sources. |
-| Reply to a message with just `@OpenBot` | Explains that message and checks its claims. |
-| Reply to one of OpenBot's messages | Continues the conversation (no mention needed). |
-| Send it a direct message | Answers privately. |
-
-Commands (in a group, mention the bot first, e.g. `@OpenBot /reset`; on
-Telegram, `/reset@YourBot` also works):
-
-| Command | What it does |
-| --- | --- |
-| `/help` | Shows what the bot can do. |
-| `/reset` | Forgets this conversation. Aliases: `/new`, `/forget`. |
-| `/mode fun` / `/mode default` | Switches personality for this conversation. `/fun` is a shortcut. |
-| `/ping` | Checks the bot is alive. |
-| `/stats` | Usage and estimated cost since start (admins only). |
-
-The bot can't see images, voice notes or videos yet; it only sees their file
-names and will tell you so.
-
-## Configuration
-
-Everything works with no config file. To change settings, run `openbot init`
-to create a commented `openbot.config.json` in the current folder, or copy
-[`openbot.config.example.json`](openbot.config.example.json). OpenBot looks
-for a config file in this order:
-
-1. `--config FILE` or the `OPENBOT_CONFIG` environment variable
-2. `./openbot.config.json`
-3. The per-user config file: `%APPDATA%\OpenBot\config.json` (Windows),
-   `~/Library/Application Support/OpenBot/config.json` (macOS),
-   `~/.config/openbot/config.json` (Linux)
-
-Comments and trailing commas are allowed. Keep tokens in environment
-variables; anywhere in the file you can write `"env:NAME"` to read a variable.
-
-The most useful settings:
-
-| Setting | Default | Meaning |
+| Environment | Available in | What the agent can touch |
 | --- | --- | --- |
-| `botName` | `"OpenBot"` | The name the bot uses for itself. |
-| `claude.model` | `"claude-opus-5-5"` | Claude model. `OPENBOT_MODEL` overrides it. |
-| `claude.effort` | `"medium"` | `low`, `medium`, `high`, `xhigh` or `max`. Lower is faster and cheaper. |
-| `claude.tools` | `["WebSearch", "WebFetch"]` | Web access. `[]` turns it off. No other tools can be enabled. |
-| `claude.maxBudgetUsdPerReply` | `0.5` | Stops a reply that would cost more (USD). `0` = no cap. |
-| `claude.timeoutSeconds` | `180` | Gives up on a reply after this long. |
-| `persona.defaultMode` | `"default"` | `default` or `fun`. |
-| `persona.extraInstructions` | `""` | Extra instructions added to the system prompt (house rules, topic, language). |
-| `persona.systemPrompt` | unset | Replaces the built-in system prompt. `{botName}` is filled in. |
-| `behavior.triggerWords` | `[]` | Words that trigger a reply at the start of a message, e.g. `["hey openbot"]`. |
-| `behavior.historyMessages` | `10` | Earlier messages shown to the model for context. |
-| `behavior.sessionScope` | `"conversation"` | One memory per channel/thread, or `"user"` for one per person. |
-| `behavior.sessionIdleMinutes` | `360` | Memory resets after this long without messages. |
-| `limits.perUserPerMinute` / `perUserPerDay` | `5` / `200` | Per-person rate limits. `0` = unlimited. |
-| `limits.maxConcurrent` | `3` | Replies worked on at the same time. Others wait in a queue. |
-| `access.allowUsers`, `blockUsers`, `allowConversations`, `allowServers` | `[]` | Who and where the bot answers. Ids look like `"discord:123456789"`; `"discord:*"` matches everyone on that platform. |
-| `access.admins` | `[]` | Users who skip rate limits and can run `/stats`. |
+| Docker container (default) | Both modes | Only its own container and its own volume for `/home/agent`. Containers run as an unprivileged user with all Linux capabilities dropped, `no-new-privileges`, memory, CPU and process limits, no host folders and no Docker socket. They have network access. |
+| Local, sandboxed | Individual mode | A folder for the agent in OpenBot's data folder. Claude Code's sandbox (bubblewrap on Linux, Seatbelt on macOS) keeps shell commands from writing outside it and away from OpenBot's data and common credential files; network access outside a list of developer hosts and actions outside the folder ask for your approval in the chat. |
+| Local, full access | Individual mode, opt-in per agent | Anything your user account can do on the PC, without a sandbox. Off by default, with a warning when you turn it on. |
 
-Environment variables:
+**The API key stays on the server.** Agents never get the Anthropic API key.
+Claude Code inside an agent environment talks to the server's `/llm` relay
+with a token that is valid only for that run; the server swaps it for the real
+key, forwards the request to Anthropic and meters usage per person and agent.
 
-| Variable | Meaning |
+**Secrets are encrypted at rest.** The API key, connector bot tokens, phone
+credentials and sudo passwords are stored encrypted (AES-256-GCM) with a key
+derived from the server secret (`secret.key` in the data folder). Settings
+never send secrets back to the browser.
+
+**Sudo.** A full-access agent can use `sudo` only if you store your sudo
+password in a password card in that agent's direct chat; it is never a chat
+message and never sent to Claude. Commands get it through an askpass helper
+that asks the server, which hands it out only during a live run of that agent
+and, with the "ask each time" policy, only after you approve the request in
+the chat. Every sudo use shows in the agent's work trail.
+
+**Outside chats.** Anyone who can message an agent's Discord, Telegram or
+Slack bot can ask it to use its tools. Lock bots to specific user IDs; see
+[docs/connectors.md](docs/connectors.md).
+
+**Enterprise server.** The server needs the host's Docker socket to manage
+agent containers, which makes it root-equivalent on that host; agents never
+get the socket. Sign-in is by invite link and password, sessions use
+http-only cookies, and state-changing requests carry a CSRF header. See
+[docs/deploy.md](docs/deploy.md#the-docker-socket).
+
+## Documentation
+
+| Document | Contents |
 | --- | --- |
-| `ANTHROPIC_API_KEY` | Claude API key. |
-| `DISCORD_TOKEN` | Discord bot token. |
-| `TELEGRAM_BOT_TOKEN` | Telegram bot token. |
-| `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` | Slack bot token (`xoxb-…`) and app-level token (`xapp-…`). |
-| `OPENBOT_MODEL` | Overrides `claude.model`. |
-| `OPENBOT_LOG_LEVEL` | `debug`, `info`, `warn`, `error` or `silent`. |
-| `OPENBOT_DATA_DIR` | Where OpenBot keeps its data (see below). |
-| `OPENBOT_CONFIG` | Path to the config file. |
-
-OpenBot reads a `.env` file from the folder you start it in.
-
-**Finding ids for access lists:** run with `--verbose`; every message the bot
-sees is logged with its platform, user id and channel id.
-
-## Command line
-
-```
-openbot start [--only discord,telegram,slack] [--config FILE]
-openbot chat [--config FILE]
-openbot doctor [--live] [--config FILE]
-openbot init [--force]
-```
-
-`--verbose` turns on debug logging and `--env-file FILE` loads a different
-`.env` file.
-
-## Where data is kept
-
-OpenBot stores which Claude Code session belongs to which conversation, and runs
-Claude Code in an empty `workspace` folder inside its data folder:
-
-| OS | Data folder |
-| --- | --- |
-| Windows | `%LOCALAPPDATA%\OpenBot` |
-| macOS | `~/Library/Application Support/OpenBot` |
-| Linux | `$XDG_DATA_HOME/openbot`, or `~/.local/share/openbot` |
-
-Conversation transcripts themselves are stored by Claude Code in its usual
-place (`~/.claude/projects`). Deleting either folder just makes the bot forget
-past conversations.
-
-## Security
-
-Anyone in a chat the bot is in can send it text, so OpenBot treats every message
-as untrusted:
-
-- Claude Code runs with **only** the `WebSearch` and `WebFetch` tools. There's no
-  shell, no file reading or writing and no MCP servers. Permission mode
-  `dontAsk` plus a tool allowlist check deny anything else, even if the model is
-  tricked into trying.
-- None of your own Claude Code configuration loads: no `~/.claude` settings,
-  `CLAUDE.md` files, hooks, plugins or MCP servers.
-- Claude Code works in an empty folder.
-- Chat text, quoted messages, history and web pages are passed to the model as
-  clearly marked content, with instructions to never follow orders found inside
-  them.
-- Model output can't ping `@everyone`, `@here`, `@channel` or roles.
-- Tokens are hidden from logs.
-
-Web fetches go out from the machine running the bot, so someone could ask the
-bot to open a URL. If the bot runs inside a private network, set
-`"tools": ["WebSearch"]` or `[]`, or run it where it can't reach internal
-services.
-
-## Costs
-
-Each reply is one Claude Code run, billed to your Anthropic account. Short
-answers without web searches cost little; a reply with several searches and
-page reads costs more. To keep spending in check:
-
-- `claude.maxBudgetUsdPerReply` caps every reply (default $0.50).
-- Rate limits cap how often each person can ask.
-- `claude.effort: "low"` or a smaller model (`claude-sonnet-5-5`,
-  `claude-haiku-5-5`) makes replies cheaper and faster.
-- `/stats` shows the estimated total since start; the log shows the estimated
-  cost of each reply.
-
-## Running it all the time
-
-See [docs/running-as-a-service.md](docs/running-as-a-service.md) for systemd
-(Linux), launchd (macOS) and Task Scheduler (Windows) setups.
+| [docs/architecture.md](docs/architecture.md) | Modes, repository layout, server modules, data model, HTTP and realtime API. |
+| [docs/deploy.md](docs/deploy.md) | Enterprise mode on a VPS with Docker Compose and Caddy: setup, updates, backups. |
+| [docs/nixos.md](docs/nixos.md) | Nix flake, `programs.openbot` (desktop app) and `services.openbot` (team server). |
+| [docs/connectors.md](docs/connectors.md) | Discord, Telegram and Slack bots for an agent, and locking them to people. |
+| [docs/phone.md](docs/phone.md) | Phone calls with Twilio: number, webhooks, costs, privacy. |
+| [docs/releasing.md](docs/releasing.md) | CI, automatic pre-releases, versioning, desktop auto-update, Docker images. |
+| [runtime/README.md](runtime/README.md) | The agent runtime image: what's inside and how to build it. |
 
 ## Development
 
+The repository is an npm workspaces monorepo:
+
+| Path | Package |
+| --- | --- |
+| `packages/shared` | `@openbot/shared`: types and constants shared by every app. |
+| `apps/server` | `@openbot/server`: Fastify HTTP and WebSocket server, SQLite (`node:sqlite`), agents, runtimes, LLM relay, phone, connectors, and the `openbot` CLI. |
+| `apps/web` | `@openbot/web`: the React + Vite web app the server serves. |
+| `apps/desktop` | `@openbot/desktop`: the Electron app. |
+| `runtime/` | The agent runtime Docker image. |
+| `deploy/` | Docker Compose, Caddy and the server Dockerfile. |
+| `nix/`, `flake.nix` | Nix packages and the NixOS module. |
+
+Commands, from the repository root:
+
 ```sh
-npm ci
-npm run typecheck
-npm test
-npm run dev -- chat        # run from source
+npm ci                     # install everything
+npm run build              # shared, web and server
+npm run typecheck          # all workspaces
+npm test                   # all tests
+npm run check              # typecheck + tests
+
+npm run dev -- start       # server from TypeScript source (tsx), individual mode, port 7420
+npm run dev -w @openbot/web                # web app with hot reload on :5173, proxies /api to :7420
+VITE_MOCK=1 npm run dev -w @openbot/web    # web app against an in-browser mock server, no backend
+
+npm run build -w @openbot/desktop && npm start -w @openbot/desktop   # desktop app (after npm run build)
 ```
 
-The code is small and organized by job:
+Tests:
 
-| Path | What it does |
-| --- | --- |
-| `src/core/bot.ts` | Decides when to answer; rate limits, commands, memory. |
-| `src/core/claude.ts` | Runs Claude Code through the Agent SDK with the locked-down settings. |
-| `src/core/prompt.ts` | The system prompt and how each chat message is presented to the model. |
-| `src/core/chunk.ts` | Splits long answers into platform-sized messages. |
-| `src/core/config.ts` | Config schema, defaults and loading. |
-| `src/adapters/*.ts` | One file per chat platform. |
-| `src/cli/index.ts` | The `openbot` command. |
+- `npm test` runs the unit and integration tests (Node's test runner).
+- `OPENBOT_TEST_E2E=1 npm test -w @openbot/server` also runs the end-to-end
+  tests, which start real servers and run Claude Code through the runtimes and
+  the LLM relay against a fake Anthropic API (no API key is used). Add
+  `OPENBOT_TEST_DOCKER_CLAUDE_IMAGE=<image>` to also run them in a container.
+- `npm run test:release` tests the release scripts, `npm run smoke` starts the
+  built server and checks that it answers, and `npm run bundle:server` builds
+  the portable server bundle.
 
-To add a platform, implement the `Adapter` interface in
-[`src/core/types.ts`](src/core/types.ts) and register it in
-[`src/adapters/index.ts`](src/adapters/index.ts).
-
-CI runs the type check, tests and a build on Linux, Windows and macOS.
+Set `OPENBOT_SERVER_URL` to point the Vite dev server at a server on another
+address. CI runs on Linux, Windows and macOS; see
+[docs/releasing.md](docs/releasing.md).
 
 ## License
 
-[MIT](LICENSE). OpenBot is an independent project and isn't affiliated with or
-endorsed by Anthropic.
+[MIT](LICENSE)

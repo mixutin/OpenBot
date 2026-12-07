@@ -29,11 +29,29 @@ export const serverConfigSchema = z.object({
     .optional(),
   dataDir: z.string().min(1).optional(),
   webDir: z.string().min(1).optional(),
-  trustProxy: z.boolean().optional(),
+  trustProxy: z
+    .union([z.boolean(), z.array(z.string().min(1)), z.string().min(1)], {
+      error: 'trustProxy must be true, false, "auto" or a list of proxy addresses (IPs or CIDRs).',
+    })
+    .transform((v): TrustProxy => {
+      if (typeof v !== "string") return v;
+      const t = v.trim().toLowerCase();
+      if (t === "true" || t === "false") return t === "true";
+      if (t === "auto") return "auto";
+      return v.split(",").map((a) => a.trim()).filter(Boolean);
+    })
+    .optional(),
   logLevel: z.enum(logLevels).optional(),
   anthropicApiKey: z.string().optional(),
   anthropicBaseUrl: z.string().optional(),
 });
+
+/**
+ * Which peers may set X-Forwarded-For: all (true), none (false), a list of proxy
+ * addresses, or "auto" (enterprise default: loopback and private addresses that
+ * aren't agent containers, see http/proxy-trust.ts).
+ */
+export type TrustProxy = boolean | string[] | "auto";
 
 export type ServerConfigInput = z.input<typeof serverConfigSchema>;
 
@@ -46,7 +64,7 @@ export interface ServerConfig {
   dataDir: string;
   /** Folder with the built web app (index.html). */
   webDir?: string;
-  trustProxy: boolean;
+  trustProxy: TrustProxy;
   logLevel: LogLevel;
   anthropicApiKey?: string;
   anthropicBaseUrl?: string;
@@ -93,6 +111,7 @@ function fromEnv(env: NodeJS.ProcessEnv): ServerConfigInput {
   set("dataDir", env.OPENBOT_DATA_DIR);
   set("webDir", env.OPENBOT_WEB_DIR);
   set("logLevel", env.OPENBOT_LOG_LEVEL);
+  set("trustProxy", env.OPENBOT_TRUST_PROXY);
   set("anthropicApiKey", env.ANTHROPIC_API_KEY);
   set("anthropicBaseUrl", env.ANTHROPIC_BASE_URL);
   return out;
@@ -129,7 +148,8 @@ export function loadServerConfig(opts: LoadConfigOptions = {}): ServerConfig {
     publicUrl: merged.publicUrl,
     dataDir: path.resolve(merged.dataDir ?? defaultDataDir({ env })),
     webDir: merged.webDir ? path.resolve(merged.webDir) : undefined,
-    trustProxy: merged.trustProxy ?? enterprise,
+    // Never "trust everyone" by default: agent containers reach the server directly.
+    trustProxy: merged.trustProxy ?? (enterprise ? "auto" : false),
     logLevel: merged.logLevel ?? "info",
     anthropicApiKey: merged.anthropicApiKey || undefined,
     anthropicBaseUrl: merged.anthropicBaseUrl || undefined,

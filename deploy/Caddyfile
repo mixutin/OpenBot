@@ -1,0 +1,29 @@
+# Caddy: HTTPS in front of the OpenBot server.
+#
+# OPENBOT_DOMAIN comes from deploy/.env (through docker-compose.yml). Caddy
+# gets and renews a Let's Encrypt certificate for it automatically; ports 80
+# and 443 must be reachable from the internet and the domain's DNS must point
+# at this server.
+
+{$OPENBOT_DOMAIN} {
+	# reverse_proxy passes WebSocket upgrades through as they are, so the
+	# realtime socket (/api/ws), agent desktops (/api/agents/<id>/desktop) and
+	# the phone media stream (/api/phone/...) need no extra settings. It also
+	# sets X-Forwarded-For/-Proto, which the server trusts in enterprise mode.
+	reverse_proxy openbot:7420 {
+		# Agent replies stream for minutes; send bytes on as they arrive.
+		flush_interval -1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
