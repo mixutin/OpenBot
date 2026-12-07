@@ -117,6 +117,8 @@ export interface Adapter {
   stop(): Promise<void>;
   /** Display name of the bot account once connected (e.g. "Helper#1234"), for the status line. */
   readonly accountName?: string;
+  /** Status line once connected, if the adapter has more to say than the account name (e.g. an invite link). */
+  readonly connectedDetail?: string;
 }
 
 export type AdapterFactory = (platform: ConnectorPlatform, options: AdapterOptions) => Promise<Adapter>;

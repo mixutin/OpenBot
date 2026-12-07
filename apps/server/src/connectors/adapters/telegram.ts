@@ -10,20 +10,16 @@ import { Bot, GrammyError } from "grammy";
 import type { Api } from "grammy";
 import type { Message, MessageEntity } from "grammy/types";
 import type { Logger } from "../../lib/logger.js";
-import type {
-  Adapter,
-  Attachment,
-  ChatUser,
-  IncomingMessage,
-  MessageHandler,
-  ResponseHandle,
+import {
+  ConnectorError,
+  type Adapter,
+  type AdapterOptions,
+  type Attachment,
+  type ChatUser,
+  type IncomingMessage,
+  type MessageHandler,
+  type ResponseHandle,
 } from "../types.js";
-
-export interface TelegramAdapterOptions {
-  token: string;
-  botName: string;
-  log: Logger;
-}
 
 /** Who the bot is, as needed to recognise mentions of it and its own messages. */
 export interface BotIdentity {
@@ -543,6 +539,18 @@ export async function sendChunk(api: Pick<Api, "sendMessage">, target: SendTarge
 // Adapter
 // ---------------------------------------------------------------------------
 
+/** A readable explanation for Telegram API failures while connecting or polling. */
+export function telegramFailureHint(err: unknown): string | undefined {
+  if (!(err instanceof GrammyError)) return undefined;
+  if (err.error_code === 401 || err.error_code === 404) {
+    return "Telegram rejected the token. Ask @BotFather for the token again (/mybots → your bot → API Token) and paste it here.";
+  }
+  if (err.error_code === 409) {
+    return "Another program is already receiving messages for this Telegram bot. Stop it (or remove its webhook) and restart this connector.";
+  }
+  return undefined;
+}
+
 export class TelegramAdapter implements Adapter {
   readonly platform = "telegram";
   readonly maxMessageLength = 4000;
@@ -550,12 +558,15 @@ export class TelegramAdapter implements Adapter {
     "Telegram. You may use simple Markdown: **bold**, *italics*, `inline code`, ``` code blocks and [links](https://example.com). No tables and no headings";
   private readonly bot: Bot;
   private readonly log: Logger;
+  private readonly onStatus: AdapterOptions["onStatus"];
   private started = false;
   private stopped = false;
+  accountName: string | undefined;
 
-  constructor(options: TelegramAdapterOptions) {
-    this.bot = new Bot(options.token);
+  constructor(options: AdapterOptions) {
+    this.bot = new Bot(options.secrets.token ?? "");
     this.log = options.log;
+    this.onStatus = options.onStatus;
   }
 
   async start(handler: MessageHandler): Promise<void> {
@@ -567,13 +578,12 @@ export class TelegramAdapter implements Adapter {
     try {
       await bot.init();
     } catch (err) {
-      if (err instanceof GrammyError && err.error_code === 401) {
-        throw new Error("Telegram rejected the bot token. Check TELEGRAM_BOT_TOKEN.");
-      }
-      throw err;
+      const hint = telegramFailureHint(err);
+      throw hint ? new ConnectorError(hint) : err;
     }
+    if (this.stopped) return;
     const identity: BotIdentity = { id: bot.botInfo.id, username: bot.botInfo.username };
-    this.log.info(`Logged in as @${identity.username ?? identity.id}`);
+    this.accountName = `@${identity.username ?? identity.id}`;
 
     bot.on("message", (ctx) => {
       const incoming = toIncomingMessage(ctx.message, identity, this.responder(ctx.message));
@@ -582,8 +592,11 @@ export class TelegramAdapter implements Adapter {
     });
 
     // bot.start() only settles when polling stops, so it must not be awaited.
-    bot.start({ allowed_updates: ["message"] }).catch((err: unknown) => {
-      this.log.error("Telegram polling stopped:", err);
+    bot.start({ allowed_updates: ["message"], drop_pending_updates: false }).catch((err: unknown) => {
+      if (this.stopped) return;
+      const hint = telegramFailureHint(err);
+      this.log.error("Telegram polling stopped:", hint ?? err);
+      this.onStatus("error", hint ?? "Telegram stopped delivering messages. Restart the connector to try again.");
     });
   }
 

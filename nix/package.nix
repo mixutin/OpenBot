@@ -16,6 +16,8 @@
   importNpmLock,
   nodejs_24,
   makeWrapper,
+  removeReferencesTo,
+  cctools,
   claude-code,
 
   # The source tree (./source.nix) and the version to report.
@@ -62,7 +64,10 @@ stdenv.mkDerivation (finalAttrs: {
     nodejs.passthru.python # node-gyp, for optional native helpers (ssh2's cpu-features)
     importNpmLock.npmConfigHook
     makeWrapper
-  ];
+    removeReferencesTo
+  ]
+  # node-gyp needs libtool on macOS.
+  ++ lib.optionals stdenv.hostPlatform.isDarwin [ cctools ];
 
   env = {
     # The electron npm package is only needed for its type declarations here;
@@ -109,6 +114,14 @@ stdenv.mkDerivation (finalAttrs: {
     # Never ship Claude Code's native binary packages (they are not in the filtered lock,
     # this is a safety net).
     find node_modules -path '*/node_modules/@anthropic-ai/claude-agent-sdk-*' -prune -exec rm -rf {} +
+    # node-gyp (ssh2's optional crypto binding, cpu-features) leaves object files, Makefiles
+    # and paths to the Node.js headers and Python behind; keep only the .node modules.
+    find node_modules -type d -path '*/build/Release' | while read -r release; do
+      find "$(dirname "$release")" -mindepth 1 -maxdepth 1 ! -name Release -exec rm -rf {} +
+      find "$release" -mindepth 1 -maxdepth 1 ! -name '*.node' -exec rm -rf {} +
+    done
+    find node_modules -name '*.node' -type f -exec remove-references-to \
+      -t "$npm_config_nodedir" -t ${nodejs.passthru.python} {} +
 
     lib=$out/lib/openbot
     mkdir -p $lib
@@ -141,7 +154,9 @@ stdenv.mkDerivation (finalAttrs: {
       --add-flags "--disable-warning=ExperimentalWarning" \
       --add-flags "$lib/apps/server/dist/cli/index.js" \
       --set-default OPENBOT_WEB_DIR "$lib/apps/web/dist" \
-      ${lib.optionalString (claudeCode != null) ''--set-default OPENBOT_CLAUDE_PATH "${lib.getExe claudeCode}"''}
+      ${lib.optionalString (
+        claudeCode != null
+      ) ''--set-default OPENBOT_CLAUDE_PATH "${lib.getExe claudeCode}"''}
 
     runHook postInstall
   '';

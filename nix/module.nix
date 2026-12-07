@@ -49,7 +49,13 @@ let
       '';
     };
 
-  isLoopback = host: lib.elem host [ "127.0.0.1" "::1" "localhost" ];
+  isLoopback =
+    host:
+    lib.elem host [
+      "127.0.0.1"
+      "::1"
+      "localhost"
+    ];
 
   openbotAdmin = pkgs.writeShellScriptBin "openbot-admin" ''
     # Run an `openbot` command (invite, create-owner, reset-password, doctor) against the
@@ -62,7 +68,9 @@ let
     exec ${pkgs.util-linux}/bin/runuser -u openbot -- ${pkgs.coreutils}/bin/env \
       OPENBOT_MODE=${cfg.mode} \
       OPENBOT_DATA_DIR=${lib.escapeShellArg cfg.dataDir} \
-      ${lib.optionalString (cfg.publicUrl != null) "OPENBOT_PUBLIC_URL=${lib.escapeShellArg cfg.publicUrl}"} \
+      ${
+        lib.optionalString (cfg.publicUrl != null) "OPENBOT_PUBLIC_URL=${lib.escapeShellArg cfg.publicUrl}"
+      } \
       ${lib.getExe cfg.package} "$@"
   '';
 in

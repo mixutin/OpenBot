@@ -1,29 +1,20 @@
-/** Creates adapters by name. Platform libraries are loaded only when used. */
-import type { Config } from "../config.js";
-import type { Logger } from "../../lib/logger.js";
-import type { Adapter } from "../types.js";
+/** Creates platform adapters. Platform libraries are loaded only when a bot of that kind starts. */
+import type { ConnectorPlatform } from "@openbot/shared";
+import type { Adapter, AdapterOptions } from "../types.js";
 
-export const ADAPTER_NAMES = ["discord", "telegram", "slack", "console"] as const;
-export type AdapterName = (typeof ADAPTER_NAMES)[number];
-
-export async function createAdapter(name: AdapterName, config: Config, log: Logger): Promise<Adapter> {
-  const a = config.adapters;
-  switch (name) {
+export async function createAdapter(platform: ConnectorPlatform, options: AdapterOptions): Promise<Adapter> {
+  switch (platform) {
     case "discord": {
-      if (!a.discord.token) throw new Error("Discord needs a bot token: set DISCORD_TOKEN.");
       const { DiscordAdapter } = await import("./discord.js");
-      return new DiscordAdapter({ token: a.discord.token, botName: config.botName, log: log.child("discord") });
+      return new DiscordAdapter(options);
     }
     case "telegram": {
-      if (!a.telegram.token) throw new Error("Telegram needs a bot token: set TELEGRAM_BOT_TOKEN.");
       const { TelegramAdapter } = await import("./telegram.js");
-      return new TelegramAdapter({ token: a.telegram.token, botName: config.botName, log: log.child("telegram") });
+      return new TelegramAdapter(options);
     }
-    case "slack":
-      throw new Error("Slack connector is not available yet. Use Discord or Telegram for now.");
-    case "console": {
-      const { ConsoleAdapter } = await import("./console.js");
-      return new ConsoleAdapter({ botName: config.botName });
+    case "slack": {
+      const { SlackAdapter } = await import("./slack.js");
+      return new SlackAdapter(options);
     }
   }
 }

@@ -78,6 +78,7 @@ export class ConnectorBridge {
   private readonly botThreads = new Set<string>();
   private readonly now: () => number;
   private stopping = false;
+  private handled = 0;
 
   constructor(deps: BridgeDeps) {
     this.deps = deps;
@@ -113,6 +114,7 @@ export class ConnectorBridge {
   /** Entry point for every message the adapter receives. */
   async handle(msg: IncomingMessage): Promise<void> {
     if (this.stopping) return;
+    if (++this.handled % 500 === 0) this.limiter.prune();
     const { config, log } = this.deps;
     const key = conversationKey(msg);
     const decision = decide(config, msg, { inBotThread: msg.threadId !== undefined && this.botThreads.has(key) });

@@ -57,7 +57,8 @@ let
     "enterprise: docker group" = lib.elem "docker" enterprise.config.users.users.openbot.extraGroups;
     "enterprise: docker enabled" = enterprise.config.virtualisation.docker.enable;
     "enterprise: firewall" = lib.elem 7420 enterprise.config.networking.firewall.allowedTCPPorts;
-    "enterprise: public URL" = (unit enterprise).environment.OPENBOT_PUBLIC_URL == "https://chat.example.com";
+    "enterprise: public URL" =
+      (unit enterprise).environment.OPENBOT_PUBLIC_URL == "https://chat.example.com";
     "enterprise: StateDirectory" = (unit enterprise).serviceConfig.StateDirectory == "openbot";
     "enterprise: syscall filter" = (unit enterprise).serviceConfig ? SystemCallFilter;
     "enterprise: claude path" = lib.hasInfix "OPENBOT_CLAUDE_PATH" (
@@ -66,14 +67,17 @@ let
     "desktop installed" = lib.any (
       p: (p.pname or "") == "openbot-desktop"
     ) enterprise.config.environment.systemPackages;
-    "individual: ExecStart" = lib.hasInfix "--mode individual" (unit individual).serviceConfig.ExecStart;
-    "individual: no docker group" = !(lib.elem "docker" individual.config.users.users.openbot.extraGroups);
+    "individual: ExecStart" = lib.hasInfix "--mode individual" (unit individual)
+    .serviceConfig.ExecStart;
+    "individual: no docker group" =
+      !(lib.elem "docker" individual.config.users.users.openbot.extraGroups);
     "individual: ReadWritePaths" = (unit individual).serviceConfig.ReadWritePaths == [ "/srv/openbot" ];
     "individual: tmpfiles" =
       individual.config.systemd.tmpfiles.settings."10-openbot"."/srv/openbot".d.user == "openbot";
-    "individual: no claude path" = !(lib.hasInfix "OPENBOT_CLAUDE_PATH" (
-      strip individual.config.services.openbot.package.installPhase
-    ));
+    "individual: no claude path" =
+      !(lib.hasInfix "OPENBOT_CLAUDE_PATH" (
+        strip individual.config.services.openbot.package.installPhase
+      ));
     "individual: no syscall filter" = !((unit individual).serviceConfig ? SystemCallFilter);
   };
 

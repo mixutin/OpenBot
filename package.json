@@ -18,6 +18,9 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "dev": "npm run dev -w @openbot/server",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "test:release": "node --test \"scripts/release/test/*.test.mjs\"",
+    "smoke": "node scripts/release/smoke-server.mjs",
+    "bundle:server": "node scripts/release/bundle-server.mjs"
   }
 }

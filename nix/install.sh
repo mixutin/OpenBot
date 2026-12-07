@@ -25,7 +25,10 @@ while [ $# -gt 0 ]; do
     --desktop) WHAT="desktop" ;;
     --print) PRINT_ONLY=1 ;;
     --ref) shift; REF="${1:?--ref needs a value}" ;;
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)
+      echo "usage: install.sh [--desktop|--server] [--print] [--ref FLAKE-REF]"
+      echo "NixOS: prints the configuration to add. Other systems with Nix: nix profile add."
+      exit 0 ;;
     *) echo "install.sh: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -35,6 +38,9 @@ say() { printf '%s\n' "$*"; }
 bold() { if [ -t 1 ]; then printf '\033[1m%s\033[0m\n' "$*"; else say "$*"; fi; }
 
 print_nixos_snippet() {
+  HOST=$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname 2>/dev/null || echo HOSTNAME)
+  RELEASE=$(sed -n 's/^VERSION_ID="\{0,1\}\([0-9.]*\)"\{0,1\}$/\1/p' /etc/os-release 2>/dev/null)
+  case "$RELEASE" in [0-9][0-9].[0-9][0-9]) ;; *) RELEASE="26.11" ;; esac
   bold "OpenBot on NixOS"
   say ""
   say "NixOS is configured declaratively, so this script does not change your system."
@@ -44,19 +50,20 @@ print_nixos_snippet() {
     bold "1. /etc/nixos/flake.nix: add the input and the module"
   else
     bold "1. Your configuration does not use flakes yet (/etc/nixos/flake.nix is missing)."
-    say "   Create /etc/nixos/flake.nix like this (replace HOSTNAME with \`hostname\`):"
+    say "   Create /etc/nixos/flake.nix next to configuration.nix like this, and enable flakes"
+    say "   once with nix.settings.experimental-features = [ \"nix-command\" \"flakes\" ];"
   fi
-  cat <<'EOF'
+  cat <<EOF
 
   {
     inputs = {
-      nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+      nixpkgs.url = "github:NixOS/nixpkgs/nixos-$RELEASE";
       openbot.url = "github:mixutin/OpenBot";
       openbot.inputs.nixpkgs.follows = "nixpkgs";
     };
 
     outputs = { nixpkgs, openbot, ... }: {
-      nixosConfigurations.HOSTNAME = nixpkgs.lib.nixosSystem {
+      nixosConfigurations.$HOST = nixpkgs.lib.nixosSystem {
         modules = [
           ./configuration.nix
           openbot.nixosModules.default
@@ -66,7 +73,7 @@ print_nixos_snippet() {
   }
 
 EOF
-  bold "2. /etc/nixos/configuration.nix: turn it on"
+  bold "2. /etc/nixos/configuration.nix: turn it on (its first line needs { lib, ... }:)"
   if [ "$WHAT" = "server" ]; then
     cat <<'EOF'
 

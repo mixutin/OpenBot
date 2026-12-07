@@ -25,7 +25,8 @@ let
       in
       if included != [ ] then lib.elem value included else !lib.elem value excluded;
 
-  isClaudeBinary = path: builtins.match "(.*/)?node_modules/@anthropic-ai/claude-agent-sdk-[^/]+" path != null;
+  isClaudeBinary =
+    path: builtins.match "(.*/)?node_modules/@anthropic-ai/claude-agent-sdk-[^/]+" path != null;
 in
 {
   inherit isClaudeBinary;
@@ -43,8 +44,13 @@ in
         allows (pkg.os or null) os
         && allows (pkg.cpu or null) cpu
         && (os != "linux" || allows (pkg.libc or null) libc);
+      # Lock files often omit `libc`; native packages then carry it in their name.
+      wrongLibcName =
+        path: pkg: os == "linux" && pkg ? os && libc == "glibc" && lib.hasSuffix "-musl" path;
       keep =
-        path: pkg: !(isClaudeBinary path) && (!(pkg.optional or false) || forThisPlatform pkg);
+        path: pkg:
+        !(isClaudeBinary path)
+        && (!(pkg.optional or false) || (forThisPlatform pkg && !wrongLibcName path pkg));
     in
     lock // { packages = lib.filterAttrs keep lock.packages; };
 }

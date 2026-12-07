@@ -19,30 +19,27 @@ import {
   type OmitPartialGroupDMChannel,
 } from "discord.js";
 import type { Logger } from "../../lib/logger.js";
-import type {
-  Adapter,
-  Attachment,
-  ContextMessage,
-  IncomingMessage,
-  MessageHandler,
-  ResponseHandle,
+import {
+  ConnectorError,
+  type Adapter,
+  type AdapterOptions,
+  type Attachment,
+  type ContextMessage,
+  type IncomingMessage,
+  type MessageHandler,
+  type ResponseHandle,
 } from "../types.js";
-
-export interface DiscordAdapterOptions {
-  token: string;
-  botName: string;
-  log: Logger;
-}
 
 /** Discord returns at most 100 messages per history request. */
 const MAX_HISTORY_FETCH = 100;
 
-/** Permissions the bot needs in a channel; used for the invite link printed at startup. */
-const INVITE_PERMISSIONS = [
+/** Permissions the bot needs in a channel; used for the invite link. */
+export const INVITE_PERMISSIONS = [
   PermissionFlagsBits.ViewChannel,
   PermissionFlagsBits.SendMessages,
   PermissionFlagsBits.SendMessagesInThreads,
   PermissionFlagsBits.ReadMessageHistory,
+  PermissionFlagsBits.AddReactions,
 ];
 
 /**
@@ -57,7 +54,7 @@ export interface DiscordMessageLike {
   author: { id: string; bot: boolean; displayName: string };
   /** Guild member of the author (carries the server nickname); null in DMs. */
   member: { displayName: string } | null;
-  channel: { id: string; isThread(): boolean; isDMBased(): boolean; parentId?: string | null };
+  channel: { id: string; isThread(): boolean; isDMBased(): boolean; parentId?: string | null; ownerId?: string | null };
   reference: { messageId?: string | undefined; type: MessageReferenceType } | null;
   mentions: {
     users: ReadonlyMap<string, { displayName: string }>;
@@ -226,6 +223,8 @@ export function toIncomingMessage(
     isDirect: message.channel.isDMBased(),
     mentionsBot: contentMentionsBot(message.content, names),
     repliesToBot: reply && (message.mentions.repliedUser?.id === botUserId || replyTo?.fromBot === true),
+    // A thread the bot started (e.g. from one of its answers) counts as a conversation with it.
+    inBotThread: message.channel.isThread() && message.channel.ownerId === botUserId,
     replyTo: reply ? replyTo : undefined,
     attachments: attachments.length ? attachments : undefined,
     timestamp: message.createdAt,
@@ -242,27 +241,25 @@ export function isMissingReplyTargetError(err: unknown): boolean {
   return code === RESTJSONErrorCodes.UnknownMessage || code === RESTJSONErrorCodes.InvalidFormBodyOrContentType;
 }
 
-/** A setup hint for common login failures, or undefined for anything else. */
+/** A readable explanation for common login failures. */
 export function loginFailureHint(err: unknown): string | undefined {
   const code = (err as { code?: unknown } | null)?.code;
   const message = err instanceof Error ? err.message : String(err);
-  if (/disallowed intents/i.test(message)) {
+  if (/disallowed intents/i.test(message) || code === 4014) {
     return (
-      "Discord refused the connection because the Message Content intent is not enabled. " +
-      'Open https://discord.com/developers/applications, pick your app, go to "Bot" and turn on ' +
-      '"Message Content Intent" under "Privileged Gateway Intents", then restart.'
+      "Message Content intent is disabled — turn it on in the Discord developer portal: open your app, " +
+      'go to "Bot" and turn on "Message Content Intent" under "Privileged Gateway Intents".'
     );
   }
-  if (code === "TokenInvalid" || /authentication failed/i.test(message)) {
-    return (
-      "Discord rejected the bot token. In https://discord.com/developers/applications open your app, " +
-      'go to "Bot", click "Reset Token" and put the new token in DISCORD_TOKEN.'
-    );
+  if (code === "TokenInvalid" || code === 4004 || /authentication failed|invalid token/i.test(message)) {
+    return 'Discord rejected the token. In the Discord developer portal open your app, go to "Bot", click "Reset Token" and paste the new token here.';
   }
   return undefined;
 }
 
 type ReceivedMessage = OmitPartialGroupDMChannel<Message>;
+
+const LOGIN_TIMEOUT_MS = 30_000;
 
 export class DiscordAdapter implements Adapter {
   readonly platform = "discord";
@@ -275,12 +272,22 @@ export class DiscordAdapter implements Adapter {
   private readonly token: string;
   private readonly botName: string;
   private readonly log: Logger;
+  private readonly onStatus: AdapterOptions["onStatus"];
   private client: Client | undefined;
+  accountName: string | undefined;
+  /** Invite link for this bot, once connected. */
+  inviteUrl: string | undefined;
 
-  constructor(options: DiscordAdapterOptions) {
-    this.token = options.token;
+  get connectedDetail(): string | undefined {
+    if (!this.accountName) return undefined;
+    return `Connected as ${this.accountName}.${this.inviteUrl ? ` Invite it to a server: ${this.inviteUrl}` : ""}`;
+  }
+
+  constructor(options: AdapterOptions) {
+    this.token = options.secrets.token ?? "";
     this.botName = options.botName;
     this.log = options.log;
+    this.onStatus = options.onStatus;
   }
 
   async start(handler: MessageHandler): Promise<void> {
@@ -301,26 +308,39 @@ export class DiscordAdapter implements Adapter {
     // Without an "error" listener an emitted error would crash the process.
     client.on(Events.Error, (err) => this.log.error("Discord client error:", err));
     client.on(Events.Warn, (warning) => this.log.warn(warning));
-    client.on(Events.ShardDisconnect, (event) => this.log.warn(`Disconnected from Discord (code ${event.code}).`));
+    client.on(Events.ShardDisconnect, (event) => {
+      const hint = loginFailureHint({ code: event.code });
+      if (hint) this.onStatus("error", hint);
+      else this.log.warn(`Disconnected from Discord (code ${event.code}).`);
+    });
+    client.on(Events.ShardReconnecting, () => this.onStatus("connecting", "Reconnecting to Discord…"));
+    client.on(Events.ShardResume, () => this.onStatus("connected", this.connectedDetail ?? "Connected to Discord."));
     client.on(Events.MessageCreate, (message) => {
       void this.onMessage(message, handler);
     });
 
     const ready = new Promise<void>((resolve) => client.once(Events.ClientReady, () => resolve()));
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ConnectorError("Discord didn't answer in time. Check the server's internet connection.")), LOGIN_TIMEOUT_MS);
+      timer.unref?.();
+    });
     try {
-      await Promise.all([client.login(this.token), ready]);
+      await Promise.race([Promise.all([client.login(this.token), ready]), timeout]);
     } catch (err) {
-      const hint = loginFailureHint(err);
-      if (hint) this.log.error(hint);
       await this.stop();
-      throw err;
+      if (err instanceof ConnectorError) throw err;
+      const hint = loginFailureHint(err);
+      throw hint ? new ConnectorError(hint) : err;
+    } finally {
+      clearTimeout(timer);
     }
 
     const user = client.user;
     if (user) {
-      this.log.info(`Logged in as ${user.tag}.`);
-      const invite = client.generateInvite({ scopes: [OAuth2Scopes.Bot], permissions: INVITE_PERMISSIONS });
-      this.log.info(`Invite the bot to a server: ${invite}`);
+      this.accountName = user.tag;
+      this.inviteUrl = client.generateInvite({ scopes: [OAuth2Scopes.Bot], permissions: INVITE_PERMISSIONS });
+      this.log.info(`Invite the bot to a server: ${this.inviteUrl}`);
     }
   }
 

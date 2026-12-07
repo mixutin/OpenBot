@@ -91,11 +91,13 @@
           pkgs = pkgsFor system;
         in
         {
-          formatting = pkgs.runCommandLocal "openbot-nix-formatting" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
-            cd ${./.}
-            nixfmt --check flake.nix nix/*.nix nix/tests/*.nix
-            touch $out
-          '';
+          formatting =
+            pkgs.runCommandLocal "openbot-nix-formatting" { nativeBuildInputs = [ pkgs.nixfmt ]; }
+              ''
+                cd ${./.}
+                nixfmt --check flake.nix nix/*.nix nix/tests/*.nix
+                touch $out
+              '';
         }
         // lib.optionalAttrs (lib.elem system linuxSystems) {
           # Evaluates a NixOS system that uses the module (no VM, nothing large to build).
@@ -115,6 +117,26 @@
           import ./nix/tests/service.nix { module = self.nixosModules.default; }
         );
       });
+
+      devShells = forAllSystems (
+        system:
+        let
+          pkgs = pkgsFor system;
+        in
+        {
+          default = pkgs.mkShell {
+            packages = [
+              pkgs.nodejs_24
+              pkgs.nixfmt
+            ];
+            # npm installs Claude Code's binary for this platform; on NixOS it needs nix-ld,
+            # so point OpenBot at nixpkgs' build instead.
+            OPENBOT_CLAUDE_PATH = lib.optionalString (lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.claude-code) (
+              lib.getExe pkgs.claude-code
+            );
+          };
+        }
+      );
 
       formatter = forAllSystems (system: (pkgsFor system).nixfmt-tree);
     };

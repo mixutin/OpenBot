@@ -8,3 +8,5 @@ data/
 *.log
 coverage/
 .DS_Store
+dist-release/
+apps/desktop/release/

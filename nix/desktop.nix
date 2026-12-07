@@ -69,7 +69,9 @@ stdenv.mkDerivation {
       --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true}}" \
       --set OPENBOT_NIX 1 \
       --set-default OPENBOT_WEB_DIR ${openbot}/lib/openbot/apps/web/dist \
-      ${lib.optionalString (claudeCode != null) "--set-default OPENBOT_CLAUDE_PATH ${lib.getExe claudeCode}"}
+      ${lib.optionalString (
+        claudeCode != null
+      ) "--set-default OPENBOT_CLAUDE_PATH ${lib.getExe claudeCode}"}
 
     # Icons: build/icons/<size>.png from the desktop app, else build/icon.png.
     icons=${app}/build/icons
