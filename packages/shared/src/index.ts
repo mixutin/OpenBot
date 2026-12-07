@@ -39,6 +39,8 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  /** Mention handle without "@", lowercase, unique across people and agents. */
+  handle: string;
   role: Role;
   title: string;
   /** E.164 phone number, e.g. +358401234567. Only visible to the user and admins. */

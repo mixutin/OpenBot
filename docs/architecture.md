@@ -54,7 +54,7 @@ connectors/        Discord, Telegram, Slack and terminal bridges: route outside 
 All ids are 26-char time-sortable strings (`newId()`), so ordering by id is ordering by time.
 
 - `settings(key PK, value JSON)`: workspace name, default model, phone settings, Anthropic key (encrypted at rest with the server secret).
-- `users(id, email UNIQUE, name, password_hash, role owner|admin|member, title, phone, avatar_color, created_at, disabled_at)`
+- `users(id, email UNIQUE, name, handle UNIQUE, password_hash, role owner|admin|member, title, phone, avatar_color, created_at, disabled_at)`
 - `auth_sessions(id PK = sha256(token), user_id, created_at, expires_at, last_seen_at, user_agent)`
 - `invites(id PK = sha256(token), email NULL, role, created_by, created_at, expires_at, accepted_at, accepted_by)`
 - `agents(id, name, handle UNIQUE, title, avatar_color, owner_id, visibility private|workspace, model, effort, instructions, runtime docker|local, capabilities JSON, status, created_at, updated_at, deleted_at)`
