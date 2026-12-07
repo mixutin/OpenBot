@@ -1,0 +1,5 @@
+desktop-mcp/node_modules
+desktop-mcp/dist
+*.md
+build.ps1
+build.sh

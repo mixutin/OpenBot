@@ -5,6 +5,7 @@ import type {
   Channel,
   ChannelInput,
   Invite,
+  InvitePreview,
   McpServer,
   McpServerInput,
   MemberRef,
@@ -44,12 +45,7 @@ function one<T>(data: unknown, key: string): T {
   return data as T;
 }
 
-export interface InviteInfo {
-  workspaceName: string;
-  email: string | null;
-  role: Role;
-  expiresAt: string;
-}
+export type InviteInfo = InvitePreview;
 
 export interface MessagePage {
   messages: Message[];

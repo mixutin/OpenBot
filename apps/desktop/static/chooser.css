@@ -1,0 +1,242 @@
+.chooser {
+  height: 100%;
+  padding: 56px 40px 64px;
+  display: flex;
+  flex-direction: column;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  animation: enter 180ms ease-out;
+}
+
+.step[hidden] {
+  display: none;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.intro .mark {
+  margin-bottom: 8px;
+}
+
+.intro p {
+  max-width: 400px;
+}
+
+.intro.left {
+  align-items: flex-start;
+  text-align: left;
+}
+
+/* ------------------------------------------------------------- options --- */
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 16px 16px 16px 18px;
+  text-align: left;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background-color 120ms, border-color 120ms, transform 120ms;
+}
+
+.option:hover {
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+
+.option:active {
+  transform: translateY(1px);
+}
+
+.option:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.option.busy {
+  border-color: var(--brass-line);
+}
+
+.option-icon {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--brass);
+  background: var(--brass-soft);
+}
+
+.option-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.option-title {
+  font-size: 15px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.option-desc {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.option-state {
+  flex: none;
+  color: var(--text-faint);
+  display: grid;
+  place-items: center;
+  width: 20px;
+}
+
+.option:hover .chevron {
+  color: var(--text-muted);
+}
+
+.option-state .spinner {
+  color: var(--brass);
+}
+
+.tag {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  color: var(--brass);
+  background: var(--brass-soft);
+}
+
+.tag[hidden],
+.spinner[hidden],
+.chevron[hidden] {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- form --- */
+.back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -12px 0 -8px -6px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+label {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+input[type="url"] {
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--field);
+  color: var(--text);
+  font-size: 14px;
+  user-select: text;
+  transition: border-color 120ms, box-shadow 120ms;
+}
+
+input[type="url"]::placeholder {
+  color: var(--text-faint);
+}
+
+input[type="url"]:focus {
+  outline: none;
+  border-color: var(--brass);
+  box-shadow: 0 0 0 3px var(--brass-soft);
+}
+
+input[aria-invalid="true"] {
+  border-color: var(--danger-ink);
+}
+
+.hint {
+  font-size: 13px;
+  min-height: 20px;
+}
+
+.hint.bad,
+.error {
+  color: var(--danger-ink);
+}
+
+.hint.good {
+  color: var(--success);
+}
+
+.error {
+  font-size: 13px;
+  text-align: center;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.actions .btn {
+  min-width: 112px;
+}
+
+/* -------------------------------------------------------------- footer --- */
+.foot {
+  position: fixed;
+  inset: auto 0 0 0;
+  height: 48px;
+  padding: 0 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+input::selection {
+  background: rgb(201 164 92 / 0.35);
+  color: var(--text);
+}

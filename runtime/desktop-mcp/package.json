@@ -1,0 +1,27 @@
+{
+  "name": "@openbot/desktop-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop-control MCP server for the OpenBot agent runtime image (screenshot, click, type, key, scroll on DISPLAY :1).",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.9.3"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && esbuild src/server.ts --bundle --platform=node --target=node22 --format=esm --legal-comments=none \"--banner:js=import { createRequire as __openbotCreateRequire } from \\\"node:module\\\"; const require = __openbotCreateRequire(import.meta.url);\" --outfile=dist/desktop-mcp.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test \"dist/test/*.test.js\"",
+    "start": "node dist/desktop-mcp.js"
+  },
+  "main": "dist/desktop-mcp.js"
+}

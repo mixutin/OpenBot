@@ -1,0 +1,144 @@
+# electron-builder configuration for the OpenBot desktop app.
+# Docs: https://www.electron.build/configuration  (fields checked against app-builder-lib 26.18 scheme.json)
+#
+#   npm run dist -w @openbot/desktop                       # this OS, all its configured archs, no publishing
+#   npx electron-builder --linux dir --publish never       # quick unpacked build to check the file selection
+#   npm run dist:publish -w @openbot/desktop               # CI: upload to a GitHub pre-release (needs GH_TOKEN)
+#
+# Release type: "prerelease" by default (every commit is a pre-release). Override with
+#   EP_DRAFT=true                                     -> draft
+#   -c.publish.releaseType=release                    -> normal release (CLI override)
+
+appId: dev.openbot.desktop
+productName: OpenBot
+copyright: Copyright © 2026 OpenBot contributors
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+
+directories:
+  output: release
+  buildResources: build
+
+# Pure JavaScript dependencies only (SQLite is node:sqlite), so nothing to rebuild for Electron.
+npmRebuild: false
+buildDependenciesFromSource: false
+
+asar: true
+# Anything the server may spawn as a process must live outside app.asar.
+# (The Claude Code binary is not bundled at all; see the exclusions below.)
+asarUnpack:
+  - "**/*.node"
+  - "**/node_modules/@openbot/server/**/*.{sh,cmd,ps1}"
+
+files:
+  - package.json
+  - dist/**/*
+  - "!dist/**/*.map"
+  # Claude Code's native binary (~430 MB per platform) is NOT bundled: the server finds an
+  # installed `claude`, uses OPENBOT_CLAUDE_PATH, or downloads the matching package on first use.
+  # The Agent SDK's JavaScript (@anthropic-ai/claude-agent-sdk) is included.
+  - "!**/node_modules/@anthropic-ai/claude-agent-sdk-*{,/**/*}"
+  # Workspace packages: ship their build output, not sources and tests.
+  - "!**/node_modules/@openbot/server/{src,test,scripts}{,/**/*}"
+  - "!**/node_modules/@openbot/server/{tsconfig*.json,.env,.env.*}"
+  - "!**/node_modules/@openbot/shared/src{,/**/*}"
+  - "!**/node_modules/@openbot/shared/tsconfig*.json"
+  # Type declarations, TypeScript sources and source maps are not needed at runtime.
+  - "!**/node_modules/**/*.{d.ts,d.mts,d.cts,map}"
+  - "!**/node_modules/**/{__tests__,.github}{,/**/*}"
+
+# The built web app (apps/web/dist, copied to web-dist by `npm run build`) -> <resources>/web
+extraResources:
+  - from: web-dist
+    to: web
+    filter: ["**/*"]
+
+protocols:
+  - name: OpenBot
+    schemes: [openbot]
+
+electronFuses:
+  # Kept on: the server may start Node helper scripts with the app's own runtime
+  # (process.execPath + ELECTRON_RUN_AS_NODE). Turn off once nothing needs it.
+  runAsNode: true
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  # Unsigned macOS builds need a valid ad-hoc signature after the fuses are flipped.
+  resetAdHocDarwinSignature: true
+
+# ------------------------------------------------------------------ Windows ---
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+
+nsis:
+  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: OpenBot
+  uninstallDisplayName: OpenBot
+  deleteAppDataOnUninstall: false
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+
+portable:
+  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
+
+# -------------------------------------------------------------------- macOS ---
+# Two separate builds (arm64 and x64), never universal. With no native modules and no
+# bundled Claude binary, both can be built in one job, so latest-mac.yml lists both.
+mac:
+  icon: build/icon.icns
+  category: public.app-category.productivity
+  darkModeSupport: true
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: OpenBot uses the microphone when you talk with an agent by voice.
+    NSCameraUsageDescription: OpenBot uses the camera only when you turn it on in a call.
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+
+dmg:
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+
+# -------------------------------------------------------------------- Linux ---
+linux:
+  icon: build/icons
+  executableName: openbot
+  syncDesktopName: true
+  category: Office;Chat
+  synopsis: Chat and work with teams of AI agents
+  description: OpenBot is a workspace where people and teams of Claude-powered AI agents chat and work together.
+  maintainer: OpenBot contributors <https://github.com/mixutin/OpenBot>
+  vendor: OpenBot
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64, arm64]
+    - target: tar.gz
+      arch: [x64, arm64]
+
+deb:
+  packageName: openbot
+
+# ------------------------------------------------------------------ publish ---
+publish:
+  provider: github
+  owner: mixutin
+  repo: OpenBot
+  releaseType: prerelease
+  updaterCacheDirName: openbot-updater

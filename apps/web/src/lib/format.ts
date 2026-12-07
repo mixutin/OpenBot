@@ -53,7 +53,7 @@ export function formatClock(ms: number): string {
 export function formatCost(usd: number): string {
   if (usd === 0) return "$0";
   if (usd < 0.01) return "<$0.01";
-  if (usd < 100) return `$${usd.toFixed(2)}`;
+  if (usd < 1000) return `$${usd.toFixed(2)}`;
   return `$${Math.round(usd).toLocaleString()}`;
 }
 

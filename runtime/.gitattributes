@@ -1,0 +1,5 @@
+# Scripts that run inside the Linux image must keep LF line endings, even on Windows checkouts.
+*.sh text eol=lf
+Dockerfile text eol=lf
+desktop/** text eol=lf
+*.ps1 text eol=crlf

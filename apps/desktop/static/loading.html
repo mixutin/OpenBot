@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'"
+    />
+    <title>OpenBot</title>
+    <link rel="stylesheet" href="shell.css" />
+    <link rel="stylesheet" href="status.css" />
+    <script src="status.js" defer></script>
+  </head>
+  <body>
+    <div class="drag"></div>
+    <main class="center">
+      <img class="mark" src="icons/128x128.png" alt="" />
+      <div class="progress" aria-hidden="true"></div>
+      <p class="muted" id="message" role="status">Starting OpenBot…</p>
+    </main>
+  </body>
+</html>

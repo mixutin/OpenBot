@@ -1,3 +1,7 @@
+# CI: build, typecheck, test and smoke-test OpenBot on Linux, Windows and macOS
+# with Node 22 and 24. On a push (any branch, or a v* tag) where all of that
+# passes, it calls release.yml, which builds the installers, server bundles and
+# Docker images and publishes a GitHub Release. See docs/releasing.md.
 name: CI
 
 on:
@@ -7,10 +11,15 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   test:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -18,18 +27,54 @@ jobs:
         node: [22, 24]
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - name: CLI smoke test
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build (shared, web, server)
+        run: npm run build
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Test release scripts
+        run: node --test "scripts/release/test/*.test.mjs"
+
+      - name: Smoke test (server in individual mode)
+        run: node scripts/release/smoke-server.mjs --timeout 90
+
+      # Builds the portable server bundle without archives and starts it through
+      # its own start script (openbot-server / openbot-server.cmd).
+      - name: Smoke test (portable server bundle)
+        if: matrix.node == 24
         run: |
-          node apps/server/dist/cli/index.js --version
-          node apps/server/dist/cli/index.js --help
-          node apps/server/dist/cli/index.js doctor
-        env:
-          OPENBOT_DATA_DIR: ${{ runner.temp }}/openbot-data
+          node scripts/release/bundle-server.mjs --out "$RUNNER_TEMP/bundle" --name openbot-server --no-archive
+          node scripts/release/smoke-server.mjs --bundle "$RUNNER_TEMP/bundle/openbot-server" --timeout 90
+
+  release:
+    name: Release
+    needs: test
+    # Branch pushes and v* tags in this repository (or a fork), not pull requests.
+    # Dependabot pushes get a read-only token, so they are skipped.
+    if: >-
+      github.event_name == 'push' &&
+      github.actor != 'dependabot[bot]' &&
+      (github.ref_type == 'branch' || startsWith(github.ref, 'refs/tags/v'))
+    # One release run per ref. A newer push cancels an older pre-release run;
+    # tag (full release) runs are never cancelled.
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: ${{ github.ref_type != 'tag' }}
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/release.yml
+    secrets: inherit

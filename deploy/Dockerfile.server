@@ -1,0 +1,59 @@
+# syntax=docker/dockerfile:1
+# OpenBot server image (ghcr.io/mixutin/openbot-server).
+#
+# The image contains the portable server bundle made by
+# scripts/release/bundle-server.mjs (no Claude Code binary: in enterprise mode
+# agents run Claude Code inside their own runtime containers).
+#
+# Build from a source checkout (builds the bundle inside Docker):
+#   docker build -f deploy/Dockerfile.server -t openbot-server .
+#
+# Build from an existing bundle (what CI does; the named context replaces the
+# "bundle" stage below, so the source build is skipped):
+#   docker buildx build -f deploy/Dockerfile.server \
+#     --build-context bundle=dist-release/openbot-server-<version> -t openbot-server .
+#
+# Run:
+#   docker run -d -p 7420:7420 -v openbot-data:/data ghcr.io/mixutin/openbot-server:latest
+
+ARG NODE_IMAGE=node:24-bookworm-slim
+
+# ---- Build the bundle from source (skipped when --build-context bundle=... is given)
+FROM ${NODE_IMAGE} AS build
+WORKDIR /src
+COPY . .
+RUN npm ci --no-audit --no-fund \
+ && npm run build \
+ && node scripts/release/bundle-server.mjs --out /out --name openbot-server --no-archive
+
+FROM scratch AS bundle
+COPY --from=build /out/openbot-server/ /
+
+# ---- Runtime image
+FROM ${NODE_IMAGE}
+LABEL org.opencontainers.image.title="openbot-server" \
+      org.opencontainers.image.description="OpenBot server: a workspace where people and teams of Claude-powered AI agents work together." \
+      org.opencontainers.image.licenses="MIT"
+
+ENV NODE_ENV=production \
+    OPENBOT_MODE=enterprise \
+    OPENBOT_HOST=0.0.0.0 \
+    OPENBOT_PORT=7420 \
+    OPENBOT_DATA_DIR=/data
+
+# The code is owned by root (read-only for the server); only /data is writable.
+COPY --from=bundle / /opt/openbot/
+RUN mkdir -p /data && chown node:node /data \
+ && ln -s /opt/openbot/openbot-server /usr/local/bin/openbot-server \
+ && openbot-server --version
+
+USER node
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 7420
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.OPENBOT_PORT || 7420) + '/api/bootstrap').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+
+ENTRYPOINT ["/opt/openbot/openbot-server"]
+CMD ["start"]

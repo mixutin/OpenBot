@@ -6,13 +6,15 @@ export type Route =
   | { name: "settings" }
   | { name: "usage" }
   | { name: "people" }
-  | { name: "invite"; token: string };
+  | { name: "invite"; token: string }
+  | { name: "desktop"; agentId: string };
 
 export function parseRoute(path: string): Route {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const [a, b] = parts;
   if (a === "c" && b) return { name: "channel", channelId: b };
   if (a === "invite" && b) return { name: "invite", token: b };
+  if (a === "desktop" && b) return { name: "desktop", agentId: b };
   if (a === "settings") return { name: "settings" };
   if (a === "usage") return { name: "usage" };
   if (a === "people") return { name: "people" };

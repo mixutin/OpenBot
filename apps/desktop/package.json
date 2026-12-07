@@ -1,0 +1,38 @@
+{
+  "name": "@openbot/desktop",
+  "productName": "OpenBot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenBot desktop app: runs OpenBot on this computer or connects to your organization's server.",
+  "license": "MIT",
+  "author": {
+    "name": "OpenBot contributors",
+    "url": "https://github.com/mixutin/OpenBot"
+  },
+  "homepage": "https://github.com/mixutin/OpenBot",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mixutin/OpenBot.git",
+    "directory": "apps/desktop"
+  },
+  "type": "commonjs",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "dist:publish": "electron-builder --publish always",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "dependencies": {
+    "@openbot/server": "0.1.0",
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.9.3"
+  },
+  "desktopName": "openbot.desktop"
+}

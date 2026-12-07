@@ -11,7 +11,7 @@ isolated environment.
 | --- | --- | --- |
 | Who | One person on their own PC | A team or company |
 | Where the server runs | Inside the desktop app, on `127.0.0.1` | On a VPS (Docker Compose + HTTPS) |
-| Sign-in | None: the desktop app passes a one-time launch token | Invite link + password; first user becomes owner |
+| Sign-in | None: the desktop app passes a launch token (valid until the server stops) | Invite link + password; first user becomes owner |
 | Agent runtimes | Docker container (default, full desktop, can't touch the PC), local sandboxed folder, or opt-in **full access** to the PC (with optional sudo) | Docker containers (full desktop) |
 | Clients | Desktop app | Desktop app (pointed at the server URL) or any browser |
 
@@ -35,13 +35,17 @@ nix/ + flake.nix  Nix flake: packages (desktop app, server), NixOS module (servi
 
 ```
 index.ts           startServer(options): used by the CLI and the desktop app.
-cli/               `openbot` command: start, doctor, init, create-owner, reset-password.
-lib/               logger, paths, ids, config (zod), errors.
+context.ts         ServerContext: the services one server shares (see "Extending the server").
+cli/               `openbot` command: start, doctor, create-owner, reset-password, invite.
+lib/               logger, paths, ids, config (zod), errors, server secret + AES-GCM, event bus, prices.
 db/                SQLite (node:sqlite) wrapper, schema + migrations, typed query helpers.
 auth/              scrypt passwords, session cookies, invites, local launch tokens, request guards.
 http/              Route modules (one per resource) + static web app serving.
 realtime/          WebSocket hub: per-user sockets, channel fan-out, typing, presence.
 chat/              Channels, DMs, group chats, membership, messages, mentions, read state.
+users/             People records, handles (shared namespace with agents).
+settings/          Workspace settings; secrets encrypted at rest.
+setup/             First-run seeding (owner, #general, the "OpenBot" agent, owner's DM with it).
 agents/            Agent records, personality/system prompt, orchestrator (who answers, hop limits),
                    runner (Agent SDK query, streaming, activity), approvals, openbot MCP tools.
 runtime/           Runtime interface; DockerRuntime (one container per agent, desktop, noVNC) and
@@ -54,6 +58,9 @@ connectors/        Discord, Telegram, Slack and terminal bridges: route outside 
 ## Data model (SQLite)
 
 All ids are 26-char time-sortable strings (`newId()`), so ordering by id is ordering by time.
+Timestamps are ISO 8601 strings. Booleans are 0/1. JSON columns are TEXT.
+Handles are unique across `users` and live `agents` together (a deleted agent frees its handle).
+Channel names (`kind = channel`) are unique.
 
 - `settings(key PK, value JSON)`: workspace name, default model, phone settings, Anthropic key (encrypted at rest with the server secret).
 - `users(id, email UNIQUE, name, handle UNIQUE, password_hash, role owner|admin|member, title, phone, avatar_color, created_at, disabled_at)`
@@ -66,7 +73,7 @@ All ids are 26-char time-sortable strings (`newId()`), so ordering by id is orde
 - `messages(id, channel_id, thread_root_id NULL, author_type user|agent|system, author_id, text, status complete|streaming|error|stopped, metadata JSON, created_at, edited_at, deleted_at)`
 - `agent_conversations(agent_id, channel_id, thread_root_id, claude_session_id, updated_at, PRIMARY KEY(agent_id, channel_id, thread_root_id))`: `thread_root_id` = '' for top level.
 - `agent_runs(id, agent_id, channel_id, thread_root_id, trigger_message_id, reply_message_id, status, started_at, finished_at, cost_usd, error)`
-- `usage_daily(day, user_id, agent_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, requests, PRIMARY KEY(day, user_id, agent_id, model))`: written by the LLM proxy; `user_id` = person who triggered the run.
+- `usage_daily(day, user_id, agent_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, requests, PRIMARY KEY(day, user_id, agent_id, model))`: written by the LLM proxy; `user_id` = person who triggered the run. Use `''` (not NULL) for "no person" / "no agent" so the primary key works for upserts; the API reports `''` as `null`.
 - `approvals(id, agent_id, run_id, channel_id, tool, input JSON, status pending|allowed|denied|expired, decided_by, created_at, decided_at)`
 - `agent_connectors(id, agent_id, platform discord|telegram|slack, enabled, config JSON (non-secret), secrets TEXT (encrypted JSON), status, created_at)`
 - `user_secrets(user_id, kind sudo_password, ciphertext, created_at, updated_at, PRIMARY KEY(user_id, kind))`
@@ -140,12 +147,12 @@ Auth uses an http-only, SameSite=Lax session cookie. State-changing requests mus
 | `GET /api/auth/local?token=` | Individual mode: exchange the launch token for a session cookie, redirect to `/` |
 | `POST /api/invites`, `GET /api/invites`, `DELETE /api/invites/:id` | Admins create/list/revoke invite links |
 | `GET /api/invites/token/:token`, `POST /api/invites/token/:token/accept` | Invite landing page + account creation |
-| `GET /api/users`, `PATCH /api/users/me`, `PATCH /api/users/:id` | People directory, own profile, admin role changes |
-| `GET /api/channels`, `POST /api/channels`, `GET /api/channels/browse` | My channels/DMs/groups (with unread counts), create, browse public channels |
+| `GET /api/users`, `GET /api/users/me`, `PATCH /api/users/me`, `PATCH /api/users/:id` | People directory, own profile (incl. password change), admin role/deactivation changes |
+| `GET /api/channels`, `POST /api/channels`, `GET /api/channels/browse`, `GET /api/channels/:id` | My channels/DMs/groups (with unread counts), create, browse public channels, one channel |
 | `PATCH /api/channels/:id`, `POST /api/channels/:id/members`, `DELETE /api/channels/:id/members/:type/:memberId`, `POST /api/channels/:id/join`, `POST /api/channels/:id/leave` | Channel management |
 | `GET /api/channels/:id/messages?before=&limit=&thread=` | History (newest last) |
 | `POST /api/channels/:id/messages` | `{ text, threadRootId? }` |
-| `PATCH /api/messages/:id`, `DELETE /api/messages/:id`, `POST /api/messages/:id/stop` | Edit, delete, stop an agent's reply |
+| `GET /api/messages/:id`, `PATCH /api/messages/:id`, `DELETE /api/messages/:id`, `POST /api/messages/:id/stop` | One message, edit, delete, stop an agent's reply |
 | `POST /api/channels/:id/read` | `{ messageId }` |
 | `GET /api/agents`, `POST /api/agents`, `GET/PATCH/DELETE /api/agents/:id` | AI employees |
 | `GET /api/agents/:id/runtime`, `POST /api/agents/:id/runtime/{start,stop,reset}` | Environment control |
@@ -159,6 +166,62 @@ Auth uses an http-only, SameSite=Lax session cookie. State-changing requests mus
 | `POST /api/agents/:id/call` | Ask an agent to phone a member (test/manual) |
 | `/api/phone/*` | Telephony provider webhooks and media WebSocket (provider-authenticated) |
 
+### Request and response shapes
+
+Request bodies are the `*Input` / `*Patch` types in `@openbot/shared` (`LoginInput`, `SetupInput`,
+`InviteInput`, `InviteAcceptInput`, `ProfileInput`, `UserAdminInput`, `ChannelInput`, `ChannelPatch`,
+`MessageInput`, `SettingsInput`). Responses:
+
+- Lists are bare JSON arrays: `GET /api/channels` → `Channel[]`, `GET /api/users` → `User[]`,
+  `GET /api/invites` → `Invite[]`, `GET /api/usage` → `UsageRow[]` (default: last 30 days; members see their own rows).
+- `GET /api/channels/:id/messages` → `Message[]`, oldest first. Default `limit` 50, max 200. `before` is
+  an exclusive message id; there may be more when the page is full. Without `thread`: top-level messages
+  only (thread roots carry `replyCount`, `lastReplyAt`); with `thread=<rootId>`: that thread's replies,
+  without the root. Deleted messages are left out, except deleted thread roots that still have replies.
+- Creating returns the created object with status 201: `Channel`, `Message`, `Invite` (with `url`, only
+  this once), `User` (setup, invite accept). Opening an existing DM/group returns it with 200.
+- Login, setup and invite accept return the `User` and set the session cookie.
+- Updates return the updated object (`User`, `Channel`, `Message`, `Settings`). `POST /api/channels/:id/read`,
+  `.../join` and `.../members` return the `Channel`; `POST /api/messages/:id/stop` returns the `Message`.
+- Deletes, logout and leave return `OkResponse` (`{ "ok": true }`).
+- `GET /api/invites/token/:token` → `InvitePreview`; 404 `invite_invalid`, 410 `invite_used` / `invite_expired`.
+- Invite links point to the web app route `/invite/<token>` on `publicUrl` (or the request's origin).
+- `GET /api/auth/local?token=` answers with a 302 to `/` (or a plain-text 401).
+
+Web app routes (the server answers them with the SPA's `index.html`): `/`, `/c/<channelId>`,
+`/settings`, `/usage`, `/people`, `/invite/<token>` and `/desktop/<agentId>` (an agent's desktop in its own window).
+MCP patches: in `env` and `headers`, a key with a value sets it, an empty string removes it, and keys left out stay as they are.
+
+Read markers only move forward. Unread counts cover top-level messages from others after the marker;
+mention counts cover any message (thread replies too) after the marker that @-mentions the person.
+
+Permissions: public channels are readable by everyone and anyone can join; private channels, DMs and
+group chats are visible only to members (admins included). Channel owners and admins manage public
+channels; any member manages a group chat and sets topics. Authors edit their own messages; authors,
+admins and an agent's owner can delete. Only the owner changes roles and invites admins.
+
+## Extending the server
+
+`startServer({ extensions })` takes functions `(ctx: ServerContext, app: FastifyInstance) => void | Promise<void>`
+that run after the core routes are registered and before the server listens. Modules (agents, runtimes,
+LLM proxy, phone, connectors) add their routes and services there, and may add fields to `ServerContext`
+with TypeScript interface augmentation (`declare module ".../context.js"`). `ctx.onClose(fn)` registers cleanup.
+
+Useful pieces on the context:
+
+- `ctx.bus` (typed EventEmitter): `message.created { message, channel }` after a person posts (not for
+  agent messages); `message.stop { message, userId }` when someone stops a streaming reply (if nobody
+  listens, the message is marked `stopped`); `message.updated`, `message.deleted`.
+- `ctx.messages.createAgentMessage(channelId, agentId, threadRootId, status = "streaming", text?, metadata?)`,
+  `updateMessage(id, { text?, status?, metadata? })` (metadata is shallow-merged; mentions are re-resolved
+  when text changes), `broadcastStream(channelId, messageId, delta)`, `broadcastActivity(...)`,
+  `createSystemMessage(channelId, text, threadRootId?)`. All of them broadcast the matching realtime event.
+- `ctx.hub`: `toUser`, `toUsers`, `toChannel` (people who are members), `broadcast`, `broadcastEach`, `isOnline`.
+- `ctx.agents` (minimal `AgentStore`: create/list/get/getByHandle/update/softDelete), `ctx.channels`,
+  `ctx.users`, `ctx.settings` (`anthropicApiKey()`, `phoneConfig()`, `agentHopLimit()`, `getValue/setValue`,
+  `getSecret/setSecret` for module-specific keys), `ctx.secrets` (AES-256-GCM; `derive(purpose)`),
+  `ctx.features.docker` (set by the runtime module once Docker answers), `ctx.baseUrl(request?)`.
+
 ## Realtime (`GET /api/ws`, WebSocket, cookie auth)
 
 Server → client events (`{ type, ...payload }`), defined in `@openbot/shared`:
@@ -167,3 +230,9 @@ Server → client events (`{ type, ...payload }`), defined in `@openbot/shared`:
 `member.updated`, `typing`, `presence`, `approval.requested`, `approval.resolved`, `call.updated`.
 
 Client → server: `typing { channelId }`, `ping`.
+
+The socket must come from the same origin (the `Origin` header must match the host or `publicUrl`).
+On connect the server sends `hello`. Channel events carry the `Channel` as the receiving person sees it
+(their unread counts); `channel.created` also goes to people added to an existing channel, and
+`channel.removed` to people who left or were removed. Typing is relayed to the channel's other members
+at most once per 2 seconds per person. The server pings every 30 seconds and drops sockets that don't answer.

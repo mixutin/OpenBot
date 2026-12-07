@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- OpenBot app icon. Master design; scripts/make-icons.mjs renders the PNG/ICO/ICNS files from the same geometry. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#262b35"/>
+      <stop offset="1" stop-color="#15181d"/>
+    </linearGradient>
+    <linearGradient id="brass" gradientUnits="userSpaceOnUse" x1="0" y1="204.8" x2="0" y2="819.2">
+      <stop offset="0" stop-color="#d6b46e"/>
+      <stop offset="1" stop-color="#bd964c"/>
+    </linearGradient>
+    <mask id="hollow">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <circle cx="512" cy="481.28" r="236.54" fill="#000"/>
+    </mask>
+  </defs>
+  <rect width="1024" height="1024" rx="230.4" fill="url(#tile)"/>
+  <rect x="3" y="3" width="1018" height="1018" rx="227.4" fill="none" stroke="#3a4250" stroke-opacity="0.55" stroke-width="6"/>
+  <g fill="url(#brass)">
+    <g mask="url(#hollow)">
+      <circle cx="512" cy="481.28" r="306.18"/>
+      <polygon points="373.07,742.58 261.12,819.2 255.71,629.25"/>
+    </g>
+    <rect x="382.98" y="420.86" width="90.11" height="90.11" rx="45.06"/>
+    <rect x="550.91" y="420.86" width="90.11" height="90.11" rx="45.06"/>
+  </g>
+</svg>

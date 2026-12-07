@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "desktop": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/opt/openbot/desktop-mcp.js"],
+      "env": { "DISPLAY": ":1" }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+# Used by BuildKit for deploy/Dockerfile.server (takes precedence over a root .dockerignore).
+**/node_modules
+**/dist
+**/dist-release
+apps/desktop/release
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log
+**/coverage
+**/data
+.git
+.github
+apps/desktop/web-dist
+openbot.config.json

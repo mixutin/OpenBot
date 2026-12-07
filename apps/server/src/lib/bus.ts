@@ -14,6 +14,8 @@ export interface BusEvents {
   /** A message was edited or its agent reply finished/changed. */
   "message.updated": [{ message: Message }];
   "message.deleted": [{ channelId: string; messageId: string }];
+  /** A handler threw or rejected (captureRejections). */
+  error: [unknown];
 }
 
 export class Bus extends EventEmitter<BusEvents> {

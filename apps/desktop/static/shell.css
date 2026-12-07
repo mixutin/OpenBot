@@ -1,0 +1,175 @@
+/* OpenBot desktop shell pages (chooser, loading, error). Graphite & brass, matching apps/web. */
+
+@font-face {
+  font-family: "Instrument Sans Variable";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/instrument-sans.woff2") format("woff2-variations"), url("fonts/instrument-sans.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: dark;
+  --base: #15181d;
+  --raised: #1c2027;
+  --surface: #232832;
+  --line: #2e3440;
+  --line-strong: #3a4250;
+  --text: #e8eaee;
+  --text-muted: #9098a6;
+  --text-faint: #6b7382;
+  --brass: #c9a45c;
+  --brass-hover: #d4b16d;
+  --on-brass: #15181d;
+  --brass-soft: rgb(201 164 92 / 0.12);
+  --brass-line: rgb(201 164 92 / 0.45);
+  --danger-ink: #f0696d;
+  --success: #3fb68b;
+  --field: #111418;
+  --font-sans: "Instrument Sans Variable", "Instrument Sans", system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell,
+    sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--base);
+  color: var(--text);
+  font: 14px/1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+  overflow: hidden;
+}
+
+/* Title-bar strip: lets the window be dragged (the macOS traffic lights sit here). */
+.drag {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 40px;
+  -webkit-app-region: drag;
+}
+
+button,
+input,
+a {
+  -webkit-app-region: no-drag;
+  font: inherit;
+}
+
+h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+p {
+  margin: 0;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.mark {
+  width: 56px;
+  height: 56px;
+  display: block;
+  border-radius: 13px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+}
+
+/* ------------------------------------------------------------- buttons --- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color 120ms, border-color 120ms, opacity 120ms;
+}
+
+.btn:hover {
+  background: var(--surface);
+}
+
+.btn:focus-visible,
+.option:focus-visible,
+.link:focus-visible {
+  outline: 2px solid var(--brass-line);
+  outline-offset: 2px;
+}
+
+.btn.primary {
+  background: var(--brass);
+  border-color: var(--brass);
+  color: var(--on-brass);
+}
+
+.btn.primary:hover {
+  background: var(--brass-hover);
+  border-color: var(--brass-hover);
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.link {
+  border: 0;
+  background: none;
+  padding: 4px 2px;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.link:hover {
+  color: var(--text);
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 0.8s linear infinite;
+  flex: none;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner,
+  .progress::after {
+    animation-duration: 2.4s;
+  }
+}

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'"
+    />
+    <title>Welcome to OpenBot</title>
+    <link rel="stylesheet" href="shell.css" />
+    <link rel="stylesheet" href="chooser.css" />
+    <script src="chooser.js" defer></script>
+  </head>
+  <body>
+    <div class="drag"></div>
+    <main class="chooser">
+      <!-- Step 1: pick a mode -->
+      <section id="step-choose" class="step">
+        <header class="intro">
+          <img class="mark" src="icons/128x128.png" alt="" />
+          <h1>Welcome to OpenBot</h1>
+          <p class="muted">Choose how you want to use OpenBot. You can change this later from the menu.</p>
+        </header>
+
+        <div class="options" role="list">
+          <button id="opt-individual" class="option" type="button" role="listitem">
+            <span class="option-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="12.5" rx="2" />
+                <path d="M8.5 20h7M12 16.5V20" />
+              </svg>
+            </span>
+            <span class="option-text">
+              <span class="option-title">Use OpenBot on this computer <span class="tag" id="tag-individual" hidden>Current</span></span>
+              <span class="option-desc">Your workspace and AI agents run privately on this computer. No account or server needed.</span>
+            </span>
+            <span class="option-state" aria-hidden="true">
+              <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6" /></svg>
+              <span class="spinner" hidden></span>
+            </span>
+          </button>
+
+          <button id="opt-enterprise" class="option" type="button" role="listitem">
+            <span class="option-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="3.5" width="16" height="7" rx="1.8" />
+                <rect x="4" y="13.5" width="16" height="7" rx="1.8" />
+                <path d="M8 7h.01M8 17h.01M12 7h4M12 17h4" />
+              </svg>
+            </span>
+            <span class="option-text">
+              <span class="option-title">Connect to my organization's server <span class="tag" id="tag-enterprise" hidden>Current</span></span>
+              <span class="option-desc">Sign in to the OpenBot server your team runs, and work alongside your colleagues and their agents.</span>
+            </span>
+            <span class="option-state" aria-hidden="true">
+              <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6" /></svg>
+            </span>
+          </button>
+        </div>
+
+        <p class="error" id="choose-error" role="alert" hidden></p>
+      </section>
+
+      <!-- Step 2: organization server address -->
+      <section id="step-server" class="step" hidden>
+        <button class="link back" id="back" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 6-6 6 6 6" /></svg>
+          Back
+        </button>
+        <header class="intro left">
+          <h1>Connect to your organization</h1>
+          <p class="muted">Enter the address of your team's OpenBot server. Your administrator can tell you what it is.</p>
+        </header>
+        <form id="server-form" class="form" novalidate>
+          <label for="server-url">Server address</label>
+          <input
+            id="server-url"
+            name="url"
+            type="url"
+            inputmode="url"
+            placeholder="https://openbot.example.com"
+            autocomplete="url"
+            spellcheck="false"
+            autocapitalize="off"
+            required
+          />
+          <p class="hint muted" id="server-status" aria-live="polite">The address starts with https://</p>
+          <div class="actions">
+            <button class="btn primary" id="connect" type="submit">
+              <span class="spinner" hidden></span>
+              <span class="label">Connect</span>
+            </button>
+          </div>
+        </form>
+      </section>
+    </main>
+    <footer class="foot">
+      <span class="muted" id="version"></span>
+      <button class="link" id="cancel" type="button" hidden>Cancel</button>
+    </footer>
+  </body>
+</html>
