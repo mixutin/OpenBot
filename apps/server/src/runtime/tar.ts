@@ -45,7 +45,7 @@ function paxPath(data: Buffer): string | null {
  */
 export async function extractFileFromTarGz(input: Readable, wanted: (path: string) => boolean, dest: string, mode = 0o755): Promise<boolean> {
   const stream = input.pipe(zlib.createGunzip());
-  let buf = Buffer.alloc(0);
+  let buf: Buffer = Buffer.alloc(0);
   let phase: "header" | "data" | "pad" = "header";
   let remaining = 0;
   let pad = 0;

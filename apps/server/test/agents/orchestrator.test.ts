@@ -269,9 +269,9 @@ describe("orchestrator triggers", () => {
     assert.ok((o.disallowedTools ?? []).includes("Bash"));
     assert.ok(o.mcpServers?.desktop, "desktop tools with the desktop capability");
     const deny = await o.canUseTool!("Bash", { command: "rm -rf /" }, { signal: new AbortController().signal } as never);
-    assert.equal(deny.behavior, "deny");
+    assert.equal(deny?.behavior, "deny");
     const allow = await o.canUseTool!("Read", { file_path: "a" }, { signal: new AbortController().signal } as never);
-    assert.equal(allow.behavior, "allow");
+    assert.equal(allow?.behavior, "allow");
   });
 });
 

@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import type { SpawnedProcess, SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import type { Agent, Mode, RuntimeInfo } from "@openbot/shared";
 import Docker from "dockerode";
 import type { ClaudeLaunch, LaunchRequest } from "../agents/contracts.js";
@@ -526,7 +526,7 @@ export class DockerRuntime {
     if (!command.length) throw new RuntimeError("No command given.");
     await this.ensure(agent);
     const docker = await this.client();
-    const env = this.desktopEnabled(agent) ? { DISPLAY: ":1", HOME: CONTAINER_HOME } : { HOME: CONTAINER_HOME };
+    const env: Record<string, string> = this.desktopEnabled(agent) ? { DISPLAY: ":1", HOME: CONTAINER_HOME } : { HOME: CONTAINER_HOME };
     return collect(this.process(docker, agent.id, command, env), opts);
   }
 
@@ -556,7 +556,7 @@ export class DockerRuntime {
 
 /** Run a process to completion: stdout on exit code 0, otherwise an error with stderr. */
 export function collect(
-  proc: { stdin: NodeJS.WritableStream; stdout: NodeJS.ReadableStream; kill(signal: NodeJS.Signals): boolean; on(event: "exit", l: (code: number | null) => void): void; on(event: "error", l: (e: Error) => void): void; stderrText?: string },
+  proc: Pick<SpawnedProcess, "stdin" | "stdout" | "kill" | "on"> & { stderrText?: string },
   opts: { timeoutMs?: number; input?: string } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {

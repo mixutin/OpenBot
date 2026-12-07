@@ -159,7 +159,7 @@ export function agentRoutes(app: FastifyInstance, ctx: ServerContext, { mcp, run
   app.post("/api/agents", async (request, reply) => {
     const me = requireUser(request);
     const input = parse(createSchema, request.body) as AgentInput;
-    const runtime = input.runtime ?? (ctx.config.mode === "enterprise" || ctx.runtimes.dockerAvailable() ? "docker" : "local");
+    const runtime = input.runtime ?? (ctx.config.mode === "enterprise" || ctx.runtimes?.dockerAvailable() ? "docker" : "local");
     const capabilities = checkSetup(runtime, {
       desktop: runtime === "docker",
       web: true,

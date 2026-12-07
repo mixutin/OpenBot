@@ -149,7 +149,6 @@ export class ApprovalService {
       const timeout = Math.min(Math.max(req.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS, 1), MAX_TIMEOUT_MS);
       const onAbort = () => this.finish(id, "expired", null);
       const timer = setTimeout(onAbort, timeout);
-      timer.unref?.();
       req.signal?.addEventListener("abort", onAbort, { once: true });
       this.waiters.set(id, { resolve, timer, cleanup: () => req.signal?.removeEventListener("abort", onAbort) });
     });

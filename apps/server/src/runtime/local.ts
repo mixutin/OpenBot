@@ -11,11 +11,11 @@
  * Each agent gets its own CLAUDE_CONFIG_DIR, so agents don't share settings,
  * memory or sessions with each other or with the person's own Claude Code.
  */
-import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import type { SpawnedProcess, SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import type { Agent, Mode, RuntimeInfo } from "@openbot/shared";
 import type { ClaudeLaunch, LaunchRequest } from "../agents/contracts.js";
 import type { Logger } from "../lib/logger.js";
@@ -178,14 +178,17 @@ export class LocalRuntime {
     };
   }
 
-  private spawnClaude(file: string, options: SpawnOptions, env: Record<string, string>, secrets: Array<string | undefined>, cwd: string): ChildProcess {
-    return this.spawnImpl(file, claudeArgs(options.args), {
+  private spawnClaude(file: string, options: SpawnOptions, env: Record<string, string>, secrets: Array<string | undefined>, cwd: string): SpawnedProcess {
+    const child = this.spawnImpl(file, claudeArgs(options.args), {
       cwd: options.cwd ?? cwd,
       env: localProcessEnv(options.env, env, secrets),
       stdio: ["pipe", "pipe", "pipe"],
       signal: options.signal,
       windowsHide: true,
-    });
+    }) as ChildProcessWithoutNullStreams;
+    // Claude Code's stderr is only useful for debugging; don't let it fill the pipe.
+    child.stderr.on("data", (c: Buffer) => this.opts.log.debug(`claude: ${c.toString("utf8").trimEnd().slice(0, 2000)}`));
+    return child;
   }
 
   /** Run a command in the agent's folder (not sandboxed: for the server's own helpers only). */
@@ -197,21 +200,10 @@ export class LocalRuntime {
       env: scrubEnv(process.env),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
-    });
+    }) as ChildProcessWithoutNullStreams;
     let stderr = "";
-    child.stderr?.on("data", (c: Buffer) => (stderr = (stderr + c.toString("utf8")).slice(-4096)));
-    return collect(
-      {
-        stdin: child.stdin!,
-        stdout: child.stdout!,
-        kill: (s) => child.kill(s),
-        on: (event: "exit" | "error", l: (arg: never) => void) => child.on(event, l),
-        get stderrText() {
-          return stderr;
-        },
-      },
-      opts,
-    );
+    child.stderr.on("data", (c: Buffer) => (stderr = (stderr + c.toString("utf8")).slice(-4096)));
+    return collect(Object.assign(child, { get stderrText() { return stderr; } }), opts);
   }
 
   private describe(agent: Agent, cwd: string, fullAccess: boolean, sudo: boolean): string {

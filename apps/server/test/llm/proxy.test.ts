@@ -96,7 +96,7 @@ describe("LLM proxy", () => {
   test("rejects missing and unknown tokens", async () => {
     const none = await call("/v1/messages", json({ model: "x" }));
     assert.equal(none.status, 401);
-    assert.equal((await none.json()).error.type, "authentication_error");
+    assert.equal(((await none.json()) as any).error.type, "authentication_error");
     const wrong = await call("/v1/messages", json({ model: "x" }, { authorization: "Bearer nope" }));
     assert.equal(wrong.status, 401);
     assert.equal(upstream.seen.length, 0);
@@ -117,7 +117,7 @@ describe("LLM proxy", () => {
     );
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("request-id"), "req_1");
-    assert.equal((await res.json()).content[0].text, "hi");
+    assert.equal(((await res.json()) as any).content[0].text, "hi");
     const req = upstream.seen.at(-1)!;
     assert.equal(req.url, "/v1/messages?beta=true");
     assert.equal(req.headers["x-api-key"], realKey);
@@ -141,7 +141,7 @@ describe("LLM proxy", () => {
     const before = s.context.db.all("SELECT * FROM usage_daily").length;
     const res = await call("/v1/messages/count_tokens", json({ model: "m" }, { "x-api-key": token }));
     assert.equal(res.status, 200);
-    assert.equal((await res.json()).input_tokens, 42);
+    assert.equal(((await res.json()) as any).input_tokens, 42);
     assert.equal(upstream.seen.at(-1)!.headers["x-api-key"], realKey);
     assert.equal(s.context.db.all("SELECT * FROM usage_daily").length, before);
   });
@@ -189,7 +189,7 @@ describe("LLM proxy", () => {
     try {
       const res = await call("/v1/messages", json({}, { authorization: `Bearer ${token}` }));
       assert.equal(res.status, 401);
-      assert.match((await res.json()).error.message, /API key/);
+      assert.match(((await res.json()) as any).error.message, /API key/);
     } finally {
       s.context.config.anthropicApiKey = saved;
     }

@@ -51,7 +51,7 @@ export const FRIENDLY = {
   overloaded: "The Anthropic API is overloaded right now. Try again in a minute.",
   maxTurns: "I stopped because I reached the step limit for one reply. Say \"continue\" and I'll pick up where I left off.",
   maxBudget: "I stopped because this reply reached its spending limit. Say \"continue\" if you want me to keep going.",
-  generic: (detail?: string) => `Something went wrong while I was working${detail ? `: ${detail}` : "."}`,
+  generic: (detail?: string) => `Something went wrong while I was working${detail ? `: ${detail.slice(0, 300)}` : "."}`,
 };
 
 type RunStatus = "complete" | "error" | "stopped";
