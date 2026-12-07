@@ -1,0 +1,85 @@
+/* Graphite & brass: design tokens. Dark is the default; light follows the OS or the profile setting. */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --base: #15181d;
+  --raised: #1c2027;
+  --surface: #232832;
+  --surface-2: #2a303b;
+  --line: #2e3440;
+  --line-strong: #3a4250;
+  --text: #e8eaee;
+  --text-muted: #9098a6;
+  /* Icons and decorative marks only: not for text. */
+  --text-faint: #6b7382;
+  --brass: #c9a45c;
+  --brass-ink: #c9a45c;
+  --on-brass: #15181d;
+  --brass-soft: rgb(201 164 92 / 0.14);
+  --brass-line: rgb(201 164 92 / 0.42);
+  --danger: #e5484d;
+  --danger-ink: #f0696d;
+  --danger-soft: rgb(229 72 77 / 0.13);
+  --success: #3fb68b;
+  --success-soft: rgb(63 182 139 / 0.14);
+  --hover: rgb(255 255 255 / 0.035);
+  --hover-strong: rgb(255 255 255 / 0.06);
+  --overlay: rgb(8 10 13 / 0.62);
+  --shadow-float: 0 12px 32px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+  --code-bg: #111418;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --base: #f5f6f8;
+  --raised: #ffffff;
+  --surface: #eceef2;
+  --surface-2: #e3e6eb;
+  --line: #dde1e7;
+  --line-strong: #c9ced6;
+  --text: #171a1f;
+  --text-muted: #5e6673;
+  --text-faint: #8a919c;
+  --brass: #9c7a2e;
+  /* Darker brass for text and filled buttons: meets 4.5:1 on light surfaces. */
+  --brass-ink: #7d601b;
+  --on-brass: #ffffff;
+  --brass-soft: rgb(156 122 46 / 0.12);
+  --brass-line: rgb(156 122 46 / 0.45);
+  --danger: #cd2b31;
+  --danger-ink: #c4262c;
+  --danger-soft: rgb(205 43 49 / 0.09);
+  --success: #18794e;
+  --success-soft: rgb(24 121 78 / 0.1);
+  --hover: rgb(23 26 31 / 0.035);
+  --hover-strong: rgb(23 26 31 / 0.06);
+  --overlay: rgb(23 26 31 / 0.38);
+  --shadow-float: 0 12px 32px rgb(23 26 31 / 0.14), 0 2px 6px rgb(23 26 31 / 0.08);
+  --code-bg: #f0f2f5;
+}
+
+:root {
+  --font-sans: "Instrument Sans Variable", "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-15: 15px;
+  --fs-17: 17px;
+  --fs-20: 20px;
+  --fs-24: 24px;
+  --fs-32: 32px;
+
+  --r-control: 8px;
+  --r-panel: 12px;
+
+  --sidebar-w: 264px;
+  --panel-w: 400px;
+  --header-h: 52px;
+
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t-fast: 120ms;
+  --t-med: 160ms;
+}
