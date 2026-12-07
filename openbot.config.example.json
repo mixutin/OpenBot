@@ -1,0 +1,58 @@
+// OpenBot configuration. Every setting is optional; delete what you don't need.
+// Comments and trailing commas are allowed. Secrets belong in environment
+// variables (or a .env file): DISCORD_TOKEN, TELEGRAM_BOT_TOKEN,
+// SLACK_BOT_TOKEN, SLACK_APP_TOKEN. You can also write "env:NAME" anywhere.
+{
+  "botName": "OpenBot",
+  "logLevel": "info",
+
+  "claude": {
+    "model": "claude-opus-5-5",
+    "effort": "medium",           // low | medium | high | xhigh | max
+    "maxTurns": 10,
+    "maxBudgetUsdPerReply": 0.5,   // 0 = no limit
+    "timeoutSeconds": 180,
+    "tools": ["WebSearch", "WebFetch"] // [] = no web access
+  },
+
+  "persona": {
+    "defaultMode": "default",      // default | fun
+    "extraInstructions": ""
+  },
+
+  "behavior": {
+    "respondToDirectMessages": true,
+    "respondToMentions": true,
+    "respondToReplies": true,
+    "triggerWords": [],            // e.g. ["hey openbot"]
+    "ignoreBots": true,
+    "historyMessages": 10,
+    "sessionScope": "conversation", // conversation | user
+    "sessionIdleMinutes": 360,
+    "maxReplyChars": 6000
+  },
+
+  "limits": {
+    "perUserPerMinute": 5,
+    "perUserPerDay": 200,
+    "maxConcurrent": 3,
+    "maxQueue": 20
+  },
+
+  "access": {
+    // Ids look like "platform:id", e.g. "discord:123456789012345678".
+    "allowUsers": [],
+    "blockUsers": [],
+    "allowConversations": [],
+    "allowServers": [],
+    "admins": []
+  },
+
+  "adapters": {
+    // A platform starts automatically when its token is set. Use
+    // "enabled": false to keep it off, or true to require it.
+    "discord": {},
+    "telegram": {},
+    "slack": {}
+  }
+}

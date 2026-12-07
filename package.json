@@ -1,0 +1,52 @@
+{
+  "name": "openbot",
+  "version": "0.1.0",
+  "description": "An open-source, self-hosted chat bot that answers when you @-mention it, powered by Claude Code. Runs on Linux, Windows and macOS.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "openbot": "dist/cli/index.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "openbot.config.example.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json",
+    "dev": "tsx src/cli/index.ts",
+    "start": "node dist/cli/index.js start",
+    "chat": "tsx src/cli/index.ts chat",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test"
+  },
+  "keywords": [
+    "chatbot",
+    "discord",
+    "telegram",
+    "slack",
+    "claude",
+    "claude-code",
+    "self-hosted"
+  ],
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "@slack/bolt": "^5.2.0",
+    "discord.js": "^14.28.1",
+    "dotenv": "^18.0.10",
+    "grammy": "^1.48.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}
