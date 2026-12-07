@@ -14,6 +14,8 @@ import { extractFileFromTarGz } from "../../src/runtime/tar.js";
 
 const log = new Logger("silent");
 const sdk = { sdkVersion: "0.3.337", claudeVersion: "2.1.337", checksums: {} };
+/** Where the resolver keeps a downloaded copy (built with the platform's path separator, like the resolver). */
+const DOWNLOADED = path.join("/data", "claude", "2.1.337", "claude");
 
 /** A tar archive (ustar) with the given files; names over 100 chars get a pax header. */
 function tar(files: { name: string; data: Buffer }[]): Buffer {
@@ -74,7 +76,7 @@ function fakeDeps(over: Partial<ResolverDeps> & { files?: string[] } = {}): Reso
 describe("Claude Code executable resolution", () => {
   test("OPENBOT_CLAUDE_PATH wins, and must exist", async () => {
     const r = new ClaudeBinaryResolver(
-      fakeDeps({ env: { OPENBOT_CLAUDE_PATH: "/opt/claude" }, files: ["/opt/claude", "/data/claude/2.1.337/claude"], which: () => "/usr/bin/claude" }),
+      fakeDeps({ env: { OPENBOT_CLAUDE_PATH: "/opt/claude" }, files: ["/opt/claude", DOWNLOADED], which: () => "/usr/bin/claude" }),
     );
     assert.deepEqual(await r.resolve(), { path: "/opt/claude", source: "env" });
     const missing = new ClaudeBinaryResolver(fakeDeps({ env: { OPENBOT_CLAUDE_PATH: "/nope" } }));
@@ -82,8 +84,8 @@ describe("Claude Code executable resolution", () => {
   });
 
   test("then a copy downloaded earlier", async () => {
-    const r = new ClaudeBinaryResolver(fakeDeps({ files: ["/data/claude/2.1.337/claude"], which: () => "/usr/bin/claude", bundled: () => "/b/claude" }));
-    assert.deepEqual(await r.resolve(), { path: "/data/claude/2.1.337/claude", source: "downloaded" });
+    const r = new ClaudeBinaryResolver(fakeDeps({ files: [DOWNLOADED], which: () => "/usr/bin/claude", bundled: () => "/b/claude" }));
+    assert.deepEqual(await r.resolve(), { path: DOWNLOADED, source: "downloaded" });
   });
 
   test("then claude on PATH if new enough, else the SDK's bundled binary", async () => {
@@ -108,9 +110,9 @@ describe("Claude Code executable resolution", () => {
       }),
     );
     const [a, b] = await Promise.all([r.resolve(), r.resolve()]);
-    assert.deepEqual(a, { path: "/data/claude/2.1.337/claude", source: "download" });
+    assert.deepEqual(a, { path: DOWNLOADED, source: "download" });
     assert.deepEqual(b, a);
-    assert.deepEqual(calls, [["@anthropic-ai/claude-agent-sdk-linux-x64-musl", "0.3.337", "/data/claude/2.1.337/claude"]]);
+    assert.deepEqual(calls, [["@anthropic-ai/claude-agent-sdk-linux-x64-musl", "0.3.337", DOWNLOADED]]);
     assert.equal((await r.resolve()).path, a.path);
     assert.equal(calls.length, 1);
   });

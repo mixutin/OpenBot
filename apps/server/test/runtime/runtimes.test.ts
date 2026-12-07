@@ -148,7 +148,7 @@ describe("LocalRuntime", () => {
     assert.equal(sandbox.failIfUnavailable, true);
     assert.deepEqual(sandbox.filesystem.allowWrite, [work]);
     assert.ok(sandbox.filesystem.denyRead.includes(dataDir));
-    assert.ok(sandbox.filesystem.denyRead.includes("/home/me/.ssh"));
+    assert.ok(sandbox.filesystem.denyRead.includes(path.join("/home/me", ".ssh")));
     assert.match(launch.describe, /sandbox/);
 
     launch.spawn({ command: "/whatever", args: ["--print"], env: { PATH: "/usr/bin", ANTHROPIC_API_KEY: REAL_KEY }, signal: new AbortController().signal });
