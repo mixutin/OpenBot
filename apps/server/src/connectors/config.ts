@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { defaultDataDir, defaultUserConfigPath } from "./paths.js";
+import { defaultDataDir, defaultUserConfigPath } from "../lib/paths.js";
 
 /** Tools the model may use. Only read-only web tools are allowed in chats. */
 export const SAFE_TOOLS = ["WebSearch", "WebFetch"] as const;

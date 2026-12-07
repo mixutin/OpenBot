@@ -9,7 +9,7 @@
 import { Bot, GrammyError } from "grammy";
 import type { Api } from "grammy";
 import type { Message, MessageEntity } from "grammy/types";
-import type { Logger } from "../core/logger.js";
+import type { Logger } from "../../lib/logger.js";
 import type {
   Adapter,
   Attachment,
@@ -17,7 +17,7 @@ import type {
   IncomingMessage,
   MessageHandler,
   ResponseHandle,
-} from "../core/types.js";
+} from "../types.js";
 
 export interface TelegramAdapterOptions {
   token: string;

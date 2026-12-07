@@ -4,7 +4,7 @@
  * platform, and works the same on Windows, macOS and Linux.
  */
 import readline from "node:readline";
-import type { Adapter, MessageHandler } from "../core/types.js";
+import type { Adapter, MessageHandler } from "../types.js";
 
 export interface ConsoleAdapterOptions {
   input?: NodeJS.ReadableStream;

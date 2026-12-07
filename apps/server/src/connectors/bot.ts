@@ -7,7 +7,7 @@ import { chunkMessage } from "./chunk.js";
 import type { Config } from "./config.js";
 import { BrainError } from "./claude.js";
 import { KeyedMutex, QueueFullError, RateLimiter, Semaphore } from "./limits.js";
-import type { Logger } from "./logger.js";
+import type { Logger } from "../lib/logger.js";
 import { buildSystemPrompt, buildUserPrompt } from "./prompt.js";
 import type { PersonaMode, SessionStore } from "./sessions.js";
 import type { Adapter, Brain, ContextMessage, IncomingMessage } from "./types.js";

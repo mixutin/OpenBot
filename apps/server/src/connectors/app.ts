@@ -1,12 +1,12 @@
 /** Wires config, the Claude Code backend, memory and adapters into a running bot. */
 import path from "node:path";
 import { ADAPTER_NAMES, createAdapter, type AdapterName } from "./adapters/index.js";
-import { Bot } from "./core/bot.js";
-import { ClaudeCodeBrain, workDirFor } from "./core/claude.js";
-import { enabledAdapters, type Config } from "./core/config.js";
-import { log as rootLog, registerSecret, type Logger } from "./core/logger.js";
-import { SessionStore } from "./core/sessions.js";
-import type { Adapter, Brain } from "./core/types.js";
+import { Bot } from "./bot.js";
+import { ClaudeCodeBrain, workDirFor } from "./claude.js";
+import { enabledAdapters, type Config } from "./config.js";
+import { log as rootLog, registerSecret, type Logger } from "../lib/logger.js";
+import { SessionStore } from "./sessions.js";
+import type { Adapter, Brain } from "./types.js";
 
 export interface CreateBotOptions {
   config: Config;

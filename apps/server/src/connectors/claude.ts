@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { query, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Config } from "./config.js";
-import type { Logger } from "./logger.js";
+import type { Logger } from "../lib/logger.js";
 import type { Brain, BrainAnswer, BrainRequest } from "./types.js";
 
 export class BrainError extends Error {

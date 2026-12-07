@@ -18,7 +18,7 @@ import {
   type Message,
   type OmitPartialGroupDMChannel,
 } from "discord.js";
-import type { Logger } from "../core/logger.js";
+import type { Logger } from "../../lib/logger.js";
 import type {
   Adapter,
   Attachment,
@@ -26,7 +26,7 @@ import type {
   IncomingMessage,
   MessageHandler,
   ResponseHandle,
-} from "../core/types.js";
+} from "../types.js";
 
 export interface DiscordAdapterOptions {
   token: string;
