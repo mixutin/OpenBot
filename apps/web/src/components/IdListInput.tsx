@@ -41,7 +41,8 @@ export function IdListInput({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" || e.key === "," || e.key === " " || e.key === "Tab") {
+    // Tab is left alone so focus moves on; onBlur adds what was typed.
+    if (e.key === "Enter" || e.key === "," || e.key === " ") {
       if (!text.trim()) {
         if (e.key === "Enter") e.preventDefault();
         return;

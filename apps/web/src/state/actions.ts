@@ -1,4 +1,4 @@
-import type { Agent, AgentConnector, Channel, MemberRef, Message, PhoneCall, ServerEvent, User } from "@openbot/shared";
+import type { Agent, AgentConnector, Approval, Channel, MemberRef, Message, PhoneCall, ServerEvent, User } from "@openbot/shared";
 import { api, errorMessage } from "../api/client";
 import { Realtime } from "../api/realtime";
 import { notifyDesktop, startDesktopBridge } from "../lib/desktop";
@@ -268,13 +268,18 @@ export async function stopReply(id: string): Promise<void> {
 
 export async function decideApproval(id: string, decision: "allow" | "deny"): Promise<void> {
   try {
-    await api.decideApproval(id, decision);
+    const res = await api.decideApproval(id, decision);
     const me = getState().me;
     setState((s) => {
-      const a = s.approvals[id];
+      // The server answers with the decided approval; use it even if the card's request was never loaded.
+      const returned = res && typeof res === "object" && (res as Approval).id === id ? (res as Approval) : null;
+      const a = returned ?? s.approvals[id];
       if (!a) return {};
       return {
-        approvals: { ...s.approvals, [id]: { ...a, status: decision === "allow" ? "allowed" : "denied", decidedBy: me?.id ?? null } },
+        approvals: {
+          ...s.approvals,
+          [id]: returned ?? { ...a, status: decision === "allow" ? "allowed" : "denied", decidedBy: me?.id ?? null },
+        },
       };
     });
   } catch (err) {
@@ -592,6 +597,9 @@ export function applyEvent(ev: ServerEvent): void {
       return;
     case "connector.updated":
       upsertConnector(ev.connector);
+      return;
+    case "connector.removed":
+      removeConnector(ev.connectorId);
       return;
     case "call.updated":
       upsertCalls([ev.call]);

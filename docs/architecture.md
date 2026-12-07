@@ -160,10 +160,13 @@ Auth uses an http-only, SameSite=Lax session cookie. State-changing requests mus
 | `GET /api/agents/:id/desktop` (WebSocket) | noVNC stream of the agent's desktop |
 | `GET/POST /api/agents/:id/connectors`, `PATCH/DELETE /api/agents/:id/connectors/:connectorId` | Discord/Telegram/Slack bots for an agent |
 | `PUT /api/me/sudo`, `DELETE /api/me/sudo`, `GET /api/me/sudo` | Store, remove or check (set/unset, policy) the sudo password (individual mode, full-access agents) |
+| `GET /api/approvals` | Pending approvals the signed-in person can decide |
 | `POST /api/approvals/:id` | `{ decision: "allow" \| "deny" }` |
 | `GET /api/usage?from=&to=` | Usage per day, person, agent, model |
 | `GET /api/settings`, `PATCH /api/settings` | Workspace settings (admins); secrets are write-only |
 | `POST /api/agents/:id/call` | Ask an agent to phone a member (test/manual) |
+| `GET/PATCH /api/settings/phone` | Phone readiness, webhook URLs and call options (admin; see docs/phone.md) |
+| `GET /api/calls` | Recent calls (admins: all, members: their own) |
 | `/api/phone/*` | Telephony provider webhooks and media WebSocket (provider-authenticated) |
 
 ### Request and response shapes
@@ -227,7 +230,7 @@ Useful pieces on the context:
 Server → client events (`{ type, ...payload }`), defined in `@openbot/shared`:
 `hello`, `message.created`, `message.updated`, `message.deleted`, `message.stream`,
 `agent.activity`, `agent.status`, `channel.created`, `channel.updated`, `channel.removed`,
-`member.updated`, `typing`, `presence`, `approval.requested`, `approval.resolved`, `call.updated`.
+`member.updated`, `typing`, `presence`, `approval.requested`, `approval.resolved`, `call.updated`, `connector.updated`, `connector.removed`.
 
 Client → server: `typing { channelId }`, `ping`.
 

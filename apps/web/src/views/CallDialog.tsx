@@ -75,7 +75,9 @@ export function CallDialog({ agentId }: { agentId: string }) {
     [users, isAdmin, me?.id],
   );
   const reachable = candidates.filter((u) => u.phone);
-  const [userId, setUserId] = useState(reachable[0]?.id ?? "");
+  const [picked, setPicked] = useState(reachable[0]?.id ?? "");
+  // Members may load after the dialog opens; fall back to the first person who can be called.
+  const userId = reachable.some((u) => u.id === picked) ? picked : (reachable[0]?.id ?? "");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -152,7 +154,7 @@ export function CallDialog({ agentId }: { agentId: string }) {
         <>
           <Field label="Who to call" help={isAdmin ? "Only people who added a phone number to their profile can be called." : "You can have your own AI employees call you. Admins can call anyone."}>
             {(p) => (
-              <select {...p} data-autofocus className="select" value={userId} onChange={(e) => setUserId(e.target.value)}>
+              <select {...p} data-autofocus className="select" value={userId} onChange={(e) => setPicked(e.target.value)}>
                 {candidates.map((u) => (
                   <option key={u.id} value={u.id} disabled={!u.phone}>
                     {u.id === me?.id ? `${u.name} (you)` : u.name}

@@ -25,7 +25,7 @@ export function avatarInk(color: string): string {
   return (l + 0.05) / 0.05 > 1.05 / (l + 0.05) ? "#14171c" : "#ffffff";
 }
 
-export const AVATAR_COLORS = ["#5B7FA6", "#4F8A78", "#B07D4F", "#8D6AA8", "#3E8C9A", "#A8925A", "#A86A72", "#6B7480"];
+export { AVATAR_COLORS } from "@openbot/shared";
 
 export function AvatarFace({
   name,

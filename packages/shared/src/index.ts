@@ -241,6 +241,8 @@ export interface MessageMetadata {
   runId?: string;
   /** Approval card shown in the message. */
   approvalId?: string;
+  /** The approval as last known (kept up to date when someone decides). */
+  approval?: Approval;
 }
 
 export interface Message {
@@ -462,10 +464,14 @@ export type ServerEvent =
   | { type: "approval.requested"; approval: Approval }
   | { type: "approval.resolved"; approval: Approval }
   | { type: "call.updated"; call: PhoneCall }
-  | { type: "connector.updated"; connector: AgentConnector };
+  | { type: "connector.updated"; connector: AgentConnector }
+  | { type: "connector.removed"; agentId: string; connectorId: string };
 
 /** Events the client sends over the realtime WebSocket. */
 export type ClientEvent = { type: "typing"; channelId: string } | { type: "ping" };
+
+/** Avatar colors of the design system; the server assigns them and the agent dialog offers them. */
+export const AVATAR_COLORS = ["#5B7FA6", "#4F8A78", "#B07D4F", "#8D6AA8", "#3E8C9A", "#A8925A", "#A86A72", "#6B7480"] as const;
 
 /** Lowercase handle from a display name: "Research Bot" -> "research-bot". */
 export function toHandle(name: string): string {

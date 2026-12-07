@@ -115,7 +115,7 @@ function SudoSection() {
             {...p}
             className="input"
             type="password"
-            autoComplete="off"
+            autoComplete="new-password"
             spellCheck={false}
             value={password}
             placeholder={status.set ? "Saved. Type a new one to replace it" : "Your password for sudo"}

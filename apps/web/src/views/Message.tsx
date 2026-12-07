@@ -11,8 +11,9 @@ import { WorkTrail } from "./WorkTrail";
 
 const EMPTY: never[] = [];
 
-function ApprovalCard({ approvalId, agentName }: { approvalId: string; agentName: string }) {
-  const approval = useStore((s) => s.approvals[approvalId]) as Approval | undefined;
+function ApprovalCard({ approvalId, agentName, saved }: { approvalId: string; agentName: string; saved?: Approval }) {
+  // The live store wins; the copy saved on the message covers approvals decided before this page loaded.
+  const approval = (useStore((s) => s.approvals[approvalId]) as Approval | undefined) ?? saved;
   const decider = useStore((s) => (approval?.decidedBy ? s.users[approval.decidedBy]?.name : undefined));
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const status = approval?.status ?? "pending";
@@ -275,7 +276,7 @@ export const MessageRow = memo(function MessageRow({
         ) : null}
         {m.status === "stopped" && !showTrail ? <p className="msg-note">Stopped before finishing.</p> : null}
 
-        {meta.approvalId ? <ApprovalCard approvalId={meta.approvalId} agentName={author.name} /> : null}
+        {meta.approvalId ? <ApprovalCard approvalId={meta.approvalId} agentName={author.name} saved={meta.approval} /> : null}
 
         {!inThread ? <ThreadSummary message={m} /> : null}
       </div>

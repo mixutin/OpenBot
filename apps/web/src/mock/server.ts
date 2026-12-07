@@ -317,7 +317,7 @@ const routes: [string, RegExp, Handler][] = [
       workspaceName: db.settings.workspaceName,
       setupRequired: scenario === "setup",
       user: signedIn ? db.users[0]! : null,
-      features: { docker: scenario !== "nodocker", phone: phoneView().configured, anthropicKey: db.settings.anthropicKeySet },
+      features: { docker: scenario !== "nodocker", phone: db.settings.phone.configured, anthropicKey: db.settings.anthropicKeySet },
       version: "0.1.0-mock",
     }),
   ],

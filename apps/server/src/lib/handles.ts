@@ -1,5 +1,5 @@
 /** Mention handles: lowercase, shared namespace for people and agents. */
-import { toHandle } from "@openbot/shared";
+import { AVATAR_COLORS, toHandle } from "@openbot/shared";
 
 export const HANDLE_PATTERN = /^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9])?$/;
 
@@ -33,7 +33,8 @@ export function uniqueHandle(base: string, isTaken: (handle: string) => boolean,
   throw new Error("Could not find a free handle.");
 }
 
-const COLORS = ["#4f46e5", "#0891b2", "#059669", "#d97706", "#dc2626", "#db2777", "#7c3aed", "#2563eb", "#65a30d", "#ea580c"];
+// The design palette without its neutral grey, which is kept for placeholders.
+const COLORS = AVATAR_COLORS.filter((c) => c !== "#6B7480");
 
 /** Stable avatar color for an id. */
 export function avatarColorFor(id: string): string {

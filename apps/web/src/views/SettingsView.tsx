@@ -330,7 +330,7 @@ export function SettingsView() {
                     {settings.phone.configured ? <SecretState set label="Credentials saved" /> : "Credentials are write-only: once saved, they are never shown again."}
                   </p>
                 ) : null}
-                {phone?.webhooks && provider !== "none" ? <WebhookField url={phone.webhooks.voice} /> : null}
+                {phone?.webhooks && phone.provider === "twilio" && provider === "twilio" ? <WebhookField url={phone.webhooks.voice} /> : null}
               </Card>
 
               {phone && settings.phone.provider !== "none" ? <PhoneOptionsCard phone={phone} onSaved={setPhone} /> : null}

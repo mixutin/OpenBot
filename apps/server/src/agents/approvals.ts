@@ -139,7 +139,7 @@ export class ApprovalService {
     this.ctx.hub.toUsers(this.audience(approval, stored), { type: "approval.requested", approval });
     if (channelId) {
       try {
-        this.ctx.messages.createAgentMessage(channelId, req.agentId, threadRootId, "complete", "", { approvalId: id });
+        this.ctx.messages.createAgentMessage(channelId, req.agentId, threadRootId, "complete", "", { approvalId: id, approval });
       } catch (err) {
         this.ctx.log.warn("Could not post the approval card:", err);
       }
@@ -213,8 +213,26 @@ export class ApprovalService {
     if (changed) {
       const stored = parseJson<StoredInput>(row.input, { title: row.tool });
       this.ctx.hub.toUsers(this.audience(approval, stored), { type: "approval.resolved", approval });
+      this.updateCard(approval);
     }
     return approval;
+  }
+
+  /** Keep the decision on the chat card, so it shows correctly after a reload. */
+  private updateCard(approval: Approval): void {
+    if (!approval.channelId) return;
+    const rows = this.ctx.db.all<{ id: string }>(
+      "SELECT id FROM messages WHERE channel_id = ? AND json_extract(metadata, '$.approvalId') = ?",
+      approval.channelId,
+      approval.id,
+    );
+    for (const { id } of rows) {
+      try {
+        this.ctx.messages.updateMessage(id, { metadata: { approval } });
+      } catch (err) {
+        this.ctx.log.warn("Could not update the approval card:", err);
+      }
+    }
   }
 
   /** People who see the card: the decider(s) and the conversation's members. */

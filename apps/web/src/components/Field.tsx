@@ -111,7 +111,11 @@ export function Choice<T extends string>({
     const enabled = options.filter((o) => !o.disabled);
     const cur = enabled.findIndex((o) => o.value === options[i]!.value);
     const next = enabled[(cur + (e.key === "ArrowDown" ? 1 : -1) + enabled.length) % enabled.length];
-    if (next) onChange(next.value);
+    if (!next) return;
+    onChange(next.value);
+    // Move focus with the selection (roving tabindex), or it stays on a radio that is no longer tabbable.
+    const radios = (e.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>("[role=radio]");
+    radios?.[options.indexOf(next)]?.focus();
   };
   return (
     <div className="choice-group" role="radiogroup" aria-label={label}>

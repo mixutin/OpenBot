@@ -3,7 +3,7 @@ import { MODEL_CHOICES } from "@openbot/shared";
 import { api, errorMessage, type PhoneOptions, type PhoneOptionsPatch, type PhoneSettings } from "../api/client";
 import { Field } from "../components/Field";
 import { Icon } from "../components/Icon";
-import { setState, toast, useStore } from "../state/store";
+import { toast, useStore } from "../state/store";
 import { Card } from "./SettingsView";
 
 export const PHONE_DOCS = "https://github.com/mixutin/OpenBot/blob/main/docs/phone.md";
@@ -64,20 +64,20 @@ export function WebhookField({ url }: { url: string }) {
   };
   return (
     <div className="phone-webhook">
-    <Field
-      label="Voice webhook"
-      help="For calls to the workspace number: in the Twilio Console, open the number and set A call comes in to this URL with method POST. Outgoing calls need nothing in the Console."
-    >
-      {(p) => (
-        <div className="input-with-action">
-          <input {...p} className="input input-mono" readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
-          <button type="button" className="btn" onClick={() => void copy()}>
-            <Icon name="copy" size={16} />
-            Copy
-          </button>
-        </div>
-      )}
-    </Field>
+      <Field
+        label="Voice webhook"
+        help="For calls to the workspace number: in the Twilio Console, open the number and set A call comes in to this URL with method POST. Outgoing calls need nothing in the Console."
+      >
+        {(p) => (
+          <div className="input-with-action">
+            <input {...p} className="input input-mono" readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" className="btn" onClick={() => void copy()}>
+              <Icon name="copy" size={16} />
+              Copy
+            </button>
+          </div>
+        )}
+      </Field>
     </div>
   );
 }
@@ -137,7 +137,6 @@ export function PhoneOptionsCard({ phone, onSaved }: { phone: PhoneSettings; onS
     try {
       const next = await api.updatePhoneSettings(patch);
       onSaved(next);
-      setState((st) => (st.boot ? { boot: { ...st.boot, features: { ...st.boot.features, phone: next.configured } } } : {}));
       toast("Call options saved.", "success");
     } catch (err) {
       setError(errorMessage(err));

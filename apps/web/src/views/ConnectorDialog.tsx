@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { MODEL_CHOICES, type AgentConnectorInput, type ConnectorConfig, type ConnectorPlatform } from "@openbot/shared";
 import { api, errorMessage } from "../api/client";
 import { Dialog } from "../components/Dialog";
@@ -194,6 +194,13 @@ export function ConnectorDialog({ agentId, connectorId }: { agentId: string; con
   const allConnectors = useStore((s) => s.connectors);
   const taken = useMemo(() => Object.values(allConnectors).filter((c) => c.agentId === agentId).map((c) => c.platform), [allConnectors, agentId]);
   const editing = !!existing;
+  // The bot was removed (here or by someone else) while this dialog was open: don't fall back to "add".
+  const gone = !!connectorId && !existing;
+  useEffect(() => {
+    if (!gone) return;
+    toast("That bot was removed.", "error");
+    closeDialog();
+  }, [gone]);
 
   const [platform, setPlatform] = useState<ConnectorPlatform>(existing?.platform ?? PLATFORMS.find((p) => !taken.includes(p)) ?? "discord");
   const [secrets, setSecrets] = useState<Record<string, SecretState>>({});
@@ -205,11 +212,11 @@ export function ConnectorDialog({ agentId, connectorId }: { agentId: string; con
   const [modelChoice, setModelChoice] = useState(known ? initialModel : "other");
   const [customModel, setCustomModel] = useState(known ? "" : initialModel);
   const [modelError, setModelError] = useState<string | null>(null);
-  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [tokenError, setTokenError] = useState<{ key: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!agent) return null;
+  if (!agent || gone) return null;
   const fields = SECRETS[platform];
   const secret = (key: string): SecretState => secrets[key] ?? { value: "", clear: false };
   const setSecret = (key: string, patch: Partial<SecretState>) => {
@@ -218,6 +225,25 @@ export function ConnectorDialog({ agentId, connectorId }: { agentId: string; con
   };
   const configured = editing && existing!.configured && existing!.platform === platform;
 
+  const choosePlatform = (p: ConnectorPlatform) => {
+    if (p === platform) return;
+    setPlatform(p);
+    setSecrets({});
+    setTokenError(null);
+    setUsers([]);
+    setChannels([]);
+  };
+  /** Arrow keys move between the platform radios (one tab stop for the group). */
+  const onPlatformKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = PLATFORMS[(PLATFORMS.indexOf(platform) + step + PLATFORMS.length) % PLATFORMS.length]!;
+    choosePlatform(next);
+    const buttons = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]");
+    buttons?.[PLATFORMS.indexOf(next)]?.focus();
+  };
+
   const submit = async () => {
     setError(null);
     if (idError(platform, "user", users) || idError(platform, "channel", channels)) {
@@ -225,7 +251,7 @@ export function ConnectorDialog({ agentId, connectorId }: { agentId: string; con
       return;
     }
     const model = modelChoice === "other" ? customModel.trim() : modelChoice;
-    if (modelChoice === "other" && !MODEL_PATTERN.test(model)) {
+    if (modelChoice === "other" && (model.length > 100 || !MODEL_PATTERN.test(model))) {
       setModelError("Enter a Claude model id like claude-sonnet-5-5: lowercase letters, numbers, dots and dashes after claude-.");
       return;
     }
@@ -238,7 +264,7 @@ export function ConnectorDialog({ agentId, connectorId }: { agentId: string; con
     if (!editing) {
       const missing = fields.find((f) => !out[f.key]);
       if (missing) {
-        setTokenError(`Paste the ${missing.label.toLowerCase()} to connect the bot.`);
+        setTokenError({ key: missing.key, message: `Paste the ${missing.label.toLowerCase()} to connect the bot.` });
         return;
       }
     }
@@ -259,8 +285,14 @@ export function ConnectorDialog({ agentId, connectorId }: { agentId: string; con
       toast(existing ? `Saved the ${PLATFORM_NAME[platform]} bot.` : `Connecting ${agent.name} to ${PLATFORM_NAME[platform]}.`, "success");
       closeDialog();
     } catch (err) {
-      setError(errorMessage(err));
       setBusy(false);
+      // The server names the field ("secrets.token: ..."): show the message on that field.
+      const message = errorMessage(err);
+      const field = /^secrets\.(\w+): (.+)$/s.exec(message);
+      if (field && fields.some((f) => f.key === field[1])) setTokenError({ key: field[1]!, message: field[2]! });
+      else setError(message.replace(/^config\.\w+: /, ""));
+      // Bring the problem into view: the dialog body may be scrolled away from it.
+      requestAnimationFrame(() => document.querySelector(".dialog [aria-invalid=true], .dialog .notice-danger")?.scrollIntoView({ block: "center", behavior: "smooth" }));
     }
   };
 
@@ -302,14 +334,10 @@ export function ConnectorDialog({ agentId, connectorId }: { agentId: string; con
                   type="button"
                   role="radio"
                   aria-checked={platform === p}
+                  tabIndex={platform === p ? 0 : -1}
                   className="segment"
-                  onClick={() => {
-                    setPlatform(p);
-                    setSecrets({});
-                    setTokenError(null);
-                    setUsers([]);
-                    setChannels([]);
-                  }}
+                  onClick={() => choosePlatform(p)}
+                  onKeyDown={onPlatformKey}
                 >
                   {PLATFORM_NAME[p]}
                 </button>
@@ -321,14 +349,14 @@ export function ConnectorDialog({ agentId, connectorId }: { agentId: string; con
         {fields.map((f) => {
           const s = secret(f.key);
           return (
-            <Field key={`${platform}-${f.key}`} label={f.label} help={f.help} error={f === fields[0] ? tokenError : null}>
+            <Field key={`${platform}-${f.key}`} label={f.label} help={f.help} error={tokenError?.key === f.key ? tokenError.message : null}>
               {(p) => (
                 <div className="input-with-action">
                   <input
                     {...p}
                     className="input"
                     type="password"
-                    autoComplete="off"
+                    autoComplete="new-password"
                     spellCheck={false}
                     value={s.value}
                     disabled={s.clear}

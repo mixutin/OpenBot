@@ -122,6 +122,7 @@ export class ConnectorService implements ConnectorManager {
     await this.halt(connectorId);
     this.ctx.db.run("DELETE FROM agent_connectors WHERE id = ?", connectorId);
     this.forget(connectorId);
+    this.ctx.hub.toUsers(this.recipients(agentId), { type: "connector.removed", agentId, connectorId });
   }
 
   async removeAll(agentId: string): Promise<void> {
@@ -234,7 +235,7 @@ export class ConnectorService implements ConnectorManager {
       if (this.bridges.get(connectorId) === bridge) this.bridges.delete(connectorId);
       await bridge?.stop().catch(() => undefined);
       if (!current()) return;
-      const detail = err instanceof ConnectorError ? err.message : `Couldn't connect to ${name}: ${redact((err as Error)?.message ?? String(err))}`;
+      const detail = err instanceof ConnectorError ? err.message : connectError(name, err);
       log.warn(detail);
       this.setStatus(row, "error", detail);
     }
@@ -321,11 +322,28 @@ export class ConnectorService implements ConnectorManager {
     if (fresh) this.notify(fresh);
   }
 
-  private notify(row: ConnectorRow): void {
-    const agent = this.ctx.agents.get(row.agent_id);
+  /** The agent's owner and every active admin: the people who manage its bots. */
+  private recipients(agentId: string): Set<string> {
+    const agent = this.ctx.agents.get(agentId);
     const recipients = new Set<string>();
     if (agent) recipients.add(agent.ownerId);
     for (const user of this.ctx.users.list()) if (isAdmin(user) && !user.disabled_at) recipients.add(user.id);
+    return recipients;
+  }
+
+  private notify(row: ConnectorRow): void {
+    const recipients = this.recipients(row.agent_id);
     if (recipients.size) this.ctx.hub.toUsers(recipients, { type: "connector.updated", connector: this.toDto(row) });
   }
+}
+
+/** A readable status for a failed connection; network problems get plain words instead of error codes. */
+function connectError(name: string, err: unknown): string {
+  const code = (err as { code?: string })?.code ?? "";
+  const message = (err as Error)?.message ?? String(err);
+  if (/ENOTFOUND|EAI_AGAIN/.test(code + message)) return `Couldn't reach ${name}: this server can't look up its address. Check the internet connection or DNS.`;
+  if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT/.test(code + message)) {
+    return `Couldn't reach ${name}: the connection failed. Check the internet connection, firewall or proxy.`;
+  }
+  return `Couldn't connect to ${name}: ${redact(message)}`;
 }
