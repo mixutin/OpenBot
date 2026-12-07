@@ -12,7 +12,7 @@ isolated environment.
 | Who | One person on their own PC | A team or company |
 | Where the server runs | Inside the desktop app, on `127.0.0.1` | On a VPS (Docker Compose + HTTPS) |
 | Sign-in | None: the desktop app passes a one-time launch token | Invite link + password; first user becomes owner |
-| Agent runtimes | Docker if available (full desktop), else local sandboxed folder | Docker containers (full desktop) |
+| Agent runtimes | Docker container (default, full desktop, can't touch the PC), local sandboxed folder, or opt-in **full access** to the PC (with optional sudo) | Docker containers (full desktop) |
 | Clients | Desktop app | Desktop app (pointed at the server URL) or any browser |
 
 Both modes run the same server code. `mode` only changes sign-in, defaults
@@ -27,6 +27,8 @@ apps/web          @openbot/web      React + Vite single-page app. The server ser
 apps/desktop      @openbot/desktop  Electron shell: starts a local server (individual) or opens a remote URL (enterprise).
 runtime/          Agent workspace image: Linux desktop, browser, Claude Code, the desktop-control MCP server.
 deploy/           Docker Compose, Caddy (HTTPS) and an install script for a VPS.
+nix/ + flake.nix  Nix flake: packages (desktop app, server), NixOS module (services.openbot, programs.openbot).
+.github/workflows CI on Linux/Windows/macOS; every push publishes a pre-release with desktop installers and server bundles.
 ```
 
 ## Server modules (`apps/server/src`)
@@ -66,6 +68,8 @@ All ids are 26-char time-sortable strings (`newId()`), so ordering by id is orde
 - `agent_runs(id, agent_id, channel_id, thread_root_id, trigger_message_id, reply_message_id, status, started_at, finished_at, cost_usd, error)`
 - `usage_daily(day, user_id, agent_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, requests, PRIMARY KEY(day, user_id, agent_id, model))`: written by the LLM proxy; `user_id` = person who triggered the run.
 - `approvals(id, agent_id, run_id, channel_id, tool, input JSON, status pending|allowed|denied|expired, decided_by, created_at, decided_at)`
+- `agent_connectors(id, agent_id, platform discord|telegram|slack, enabled, config JSON (non-secret), secrets TEXT (encrypted JSON), status, created_at)`
+- `user_secrets(user_id, kind sudo_password, ciphertext, created_at, updated_at, PRIMARY KEY(user_id, kind))`
 - `phone_calls(id, agent_id, user_id, direction, number, status, reason, transcript JSON, started_at, ended_at, cost_usd, provider_call_id)`
 
 ## How agents answer
@@ -94,9 +98,24 @@ All ids are 26-char time-sortable strings (`newId()`), so ordering by id is orde
   desktop-control MCP server inside the container gives the agent screenshot, click, type, key and
   scroll tools (computer use). Containers run as a non-root user with dropped capabilities,
   memory/CPU/PID limits and no access to the Docker socket.
-- **LocalRuntime** (individual mode without Docker): a folder per agent in the data folder.
+- **LocalRuntime, sandboxed** (individual mode without Docker): a folder per agent in the data folder.
   Claude Code runs on the host in that folder with its built-in sandbox where the OS supports it.
   Tools that would act outside the folder raise an approval card in the chat.
+- **LocalRuntime, full access** (individual mode only, opt-in per agent with a clear warning): Claude Code
+  runs on the host as the user with no sandbox, so it can do anything the user can. Optional **sudo**:
+  the user enters their sudo password in a secure password card in the agent's direct chat (never a
+  chat message, never sent to Claude). It is encrypted at rest (AES-256-GCM, key from the server
+  secret; the OS keychain is used when available). Commands get `SUDO_ASKPASS` pointing to a small
+  helper that asks the OpenBot server over an authenticated local channel; the server returns the
+  password only for a live run of that agent and, if the user chose "ask each time", only after the
+  user approves the approval card. Every sudo use appears in the work trail.
+
+### Connectors (outside chats)
+
+Each agent can be connected to outside chat apps so other people can talk to it there:
+Discord (its own bot token), Telegram (bot token) and Slack (bot + app token). Tokens are stored
+encrypted per agent. Messages arriving through a connector are answered by that agent using the same
+runner (sessions keyed by platform + channel + thread), with the connector rate limits and access lists.
 
 ### Credentials
 
@@ -132,6 +151,8 @@ Auth uses an http-only, SameSite=Lax session cookie. State-changing requests mus
 | `GET /api/agents/:id/runtime`, `POST /api/agents/:id/runtime/{start,stop,reset}` | Environment control |
 | `GET/POST /api/agents/:id/mcp`, `PATCH/DELETE /api/agents/:id/mcp/:mcpId` | MCP connections |
 | `GET /api/agents/:id/desktop` (WebSocket) | noVNC stream of the agent's desktop |
+| `GET/POST /api/agents/:id/connectors`, `PATCH/DELETE /api/agents/:id/connectors/:connectorId` | Discord/Telegram/Slack bots for an agent |
+| `PUT /api/me/sudo`, `DELETE /api/me/sudo`, `GET /api/me/sudo` | Store, remove or check (set/unset, policy) the sudo password (individual mode, full-access agents) |
 | `POST /api/approvals/:id` | `{ decision: "allow" \| "deny" }` |
 | `GET /api/usage?from=&to=` | Usage per day, person, agent, model |
 | `GET /api/settings`, `PATCH /api/settings` | Workspace settings (admins); secrets are write-only |

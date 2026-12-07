@@ -60,6 +60,45 @@ export interface AgentCapabilities {
   shell: boolean;
   /** Can phone workspace members (needs phone set up). */
   phone: boolean;
+  /**
+   * Local runtime only, individual mode only: run on the host with the user's full permissions
+   * instead of a sandboxed folder. Off by default.
+   */
+  fullAccess?: boolean;
+  /** With fullAccess: may run sudo using the user's stored sudo password. */
+  sudo?: boolean;
+}
+
+export type ConnectorPlatform = "discord" | "telegram" | "slack";
+
+/** An outside chat app (bot) connected to an agent so other people can talk to it there. */
+export interface AgentConnector {
+  id: string;
+  agentId: string;
+  platform: ConnectorPlatform;
+  enabled: boolean;
+  /** Secrets (tokens) are write-only; this says whether they are set. */
+  configured: boolean;
+  status: "stopped" | "connecting" | "connected" | "error";
+  detail?: string;
+  /** Non-secret settings, e.g. allowed channels. */
+  config: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface AgentConnectorInput {
+  platform: ConnectorPlatform;
+  enabled?: boolean;
+  /** discord/telegram: { token }, slack: { botToken, appToken }. Write-only. */
+  secrets?: Record<string, string>;
+  config?: Record<string, unknown>;
+}
+
+export interface SudoStatus {
+  set: boolean;
+  /** "ask": every sudo use needs your approval in the chat. "auto": agents with sudo use it without asking. */
+  policy: "ask" | "auto";
+  updatedAt: string | null;
 }
 
 export type AgentStatus = "idle" | "starting" | "working" | "stopped" | "error";
@@ -324,7 +363,8 @@ export type ServerEvent =
   | { type: "presence"; userId: string; online: boolean }
   | { type: "approval.requested"; approval: Approval }
   | { type: "approval.resolved"; approval: Approval }
-  | { type: "call.updated"; call: PhoneCall };
+  | { type: "call.updated"; call: PhoneCall }
+  | { type: "connector.updated"; connector: AgentConnector };
 
 /** Events the client sends over the realtime WebSocket. */
 export type ClientEvent = { type: "typing"; channelId: string } | { type: "ping" };
